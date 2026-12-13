@@ -168,13 +168,15 @@ The documents do not say these; each is set by tests that pass on a DMG:
 
 `sigma emu/gb/bench/speed.fs FILE` runs 300 frames, then times 600 (about 10 s of a real machine) without a window but with the sound; a real frame lasts 16.74 ms. On the M5 (FORTH/Sigma 0.15.2), with 11 games: 4.3 to 6.9 ms a frame (Q*bert 4.28, Marble Madness 5.09, R-Type 5.29, Donkey Kong 5.74, Prince of Persia 6.90).
 
-Before the sound took many steps at once (see Sound), Marble Madness took 12.09 ms on the M5; on the other machines then:
+The same two games on the three machines, before and after the sound took many steps at once (see Sound):
 
 | Machine | Marble Madness | R-Type |
 |---|---|---|
-| Apple M5 (macOS) | 12.09 ms | 5.29 ms |
-| AMD Ryzen 7 7700 (Windows 11) | 16.91 ms | 8.01 ms |
-| Intel Core i7-8700K (Ubuntu 26.04) | 29.6 ms | 12.2-12.7 ms |
+| Apple M5 (macOS) | 5.09 ms (before 12.09) | 5.29 ms |
+| AMD Ryzen 7 7700 (Windows 11) | 7.78-7.81 ms (before 16.91) | 8.01-8.05 ms |
+| Intel Core i7-8700K (Ubuntu 26.04) | 11.88-12.07 ms (before 29.6) | 12.09-12.10 ms |
+
+All keep up with a real machine on all three.
 
 ## Tests
 

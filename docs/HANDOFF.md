@@ -37,7 +37,7 @@
   - 試験：`emu/gb/tests/run-play.fs`（台本の時計・キー・窓・ゲームパッド・音の装置、128件 失敗0）。`emu/gb/tests/try.fs`（窓なしで動かして報告、サブエージェント）。
   - 利用者の確認（2026-12-13）：窓・キー・ゲームパッド・音が動いた。初めキーとゲームパッドが効かなかったのは、`/usr/local/bin/sigma` が 0.15.1（macOS のゲームパッドの直し 1e7eb0b より前）だったため。ForthSigma の 0.15.2 の PKG でもゲームパッドは使えなかった：署名の hardened runtime のライブラリ検証が Homebrew の SDL3 を断る。ForthSigma のセッションが `sign-and-notarize-macos.sh` に `disable-library-validation` を足した（公証は未確認）。それまでは `zig build -Doptimize=fast` で作った `zig-out/bin/sigma` を使う。ゲームパッドの番号は標準の配置でないもので、十字はハット、ボタン0〜3、セレクト8、スタート9（今の割り当てで合っていた）。
   - codex のレビュー（`.work/1879/review/`）：「`SOUND-PUT` がスタックを取り違えてメモリーを壊す」は採らなかった（`TUCK` で個数を残しているので正しい。10個のうち3個を受け取る装置で、失った数7、スタックも乱れないことを確かめた）。
-- 段階6（1880、途中）：子タスク 2046〜2052。
+- 段階6（1880）：子タスク 2046〜2052、2083。
   - 済み：
     - 2046 速さ：`emu/gb/bench/speed.fs FILE`（300フレームの後、600フレームを窓なし・音ありで測る）。M5 で11本のゲームは1フレーム 4.3〜7.0 ms、Marble Madness だけ 12.09 ms（実機は 16.74 ms）。i7 と Ryzen では実機に届かないおそれがある。
     - 2047 実際のゲーム：`roms/` の11本（12本ではない）を `try.fs` で3000フレーム。止まる・落ちるものなし、画面も正しい（サブエージェント。絵は作業場所の `games/`）。Bomberman の最後の白は画面の切り替えの途中。
@@ -45,8 +45,7 @@
     - 2049 README・LICENSE：一番上の `README.md`・`README.ja.md`、`LICENSE`（MIT、SG-1000M3emu と同じ）。説明書 `docs/emu/gb` に「Speed／速さ」と `more.py` の結果を足した。
     - 2050 codex のレビュー（`.work/1880/review/`）：「`more.py` の正規表現が `.B` の書き方（1バイトごとに空白）と合わず、wilbertpol と gbmicrotest は判定されていない」は採らなかった。6バイトの17文字の後の空白は `hram` の前の空白に当たるので合っている。実際に wilbertpol の試験が pass と出る。`speed.fs` には指摘なし。
     - 2051 i7 と Ryzen の速さ（リモートの Claude、ゲームは利用者の指示で Dropbox の `.agent/gameboy-roms/` で渡した。後で消すかは利用者が決める）：Marble Madness・R-Type の1フレームは Ryzen 7 7700（Windows 11）16.91・8.01 ms、i7-8700K（Ubuntu）29.6・12.2〜12.7 ms。Marble Madness は i7 で実機の約半分の速さ。
-    - 2083 音の計算を速くする：Marble Madness が重かったのは、波形のチャンネルを周期2 T（65 kHz）で鳴らし続けていて、1段ずつで1フレーム35,000段だったため（画面と CPU ではない。i7 と M5 で比は同じ）。`apu.fs` に、位置ごとのレベルの和の表 `LV` と、次の標本までをまとめて進める `CH-LEAP` を足した（パルス8・波形32の位置。表は APU への書き込みとフレームシーケンサーの段で作り直す。`HEARD` が真の時だけ、試験用の `LEAP?`）。`LEAP?` を切って比べ、4本のゲームの1500フレームの標本が同じ。`replay.fs` は `HEARD` を真にして、`compare_gb.py` がまとめて進める道を通る。全部の試験は前と同じ（run-play 128、CPU 56、suite 106/130、gambatte 139、more 460/609、compare 種1-5 違い0、Blargg の音12本）。M5 で Marble Madness 12.09 → 5.09 ms、ほかは変わらない。i7 と Ryzen では測り直していない。
-  - 決まっていないこと（利用者に聞いている）：通らない149本を記録だけにするか（おすすめ。ゲームと mooneye の acceptance には表れていない）、直すか（参照モデルも合わせて数時間、別のタスク）。
-  - 残り：
-    - 2052 利用者が窓で実際のゲームを確かめる（画面・音・キー・ゲームパッド）、commit・push、`tque done` 2052 と 1880（完了の印が他のセッションに戻されていないか `tque show` で確かめる）。
-  - 作業ツリーにあるもの（未コミット）：`emu/gb/bench/speed.fs`、`emu/gb/tests/more.py`、`README.md`、`README.ja.md`、`LICENSE`、`docs/emu/gb/README*.md`、`docs/HANDOFF.md`。
+    - 2083 音の計算を速くする：Marble Madness が重かったのは、波形のチャンネルを周期2 T（65 kHz）で鳴らし続けていて、1段ずつで1フレーム35,000段だったため（画面と CPU ではない。i7 と M5 で比は同じ）。`apu.fs` に、位置ごとのレベルの和の表 `LV` と、次の標本までをまとめて進める `CH-LEAP` を足した（パルス8・波形32の位置。表は APU への書き込みとフレームシーケンサーの段で作り直す。`HEARD` が真の時だけ、試験用の `LEAP?`）。`LEAP?` を切って比べ、4本のゲームの1500フレームの標本が同じ。`replay.fs` は `HEARD` を真にして、`compare_gb.py` がまとめて進める道を通る。全部の試験は前と同じ（run-play 128、CPU 56、suite 106/130、gambatte 139、more 460/609、compare 種1-5 違い0、Blargg の音12本）。M5 で Marble Madness 12.09 → 5.09 ms、ほかは変わらない。測り直し（f732ac3）：Ryzen は Marble Madness 7.78〜7.81・R-Type 8.01〜8.05 ms、i7 は 11.88〜12.07・12.09〜12.10 ms。3台とも実機の速さに届く。
+  - 通らない149本の公開試験は記録だけにした（おすすめどおり。ゲームと mooneye の acceptance には表れていない）。
+  - 2052 利用者の確認（2026-12-14）：実際のゲームで動き、「だいぶ早くなった」。
+  - 残り：Dropbox の `.agent/gameboy-roms/` に置いたゲーム2本（速さの測定のため）を消すかは、利用者が後で決める。

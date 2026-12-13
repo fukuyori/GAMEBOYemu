@@ -168,13 +168,15 @@ APUはPan Docs（Audio、Audio Registers、Audio details）と、gbdev wikiの�
 
 `sigma emu/gb/bench/speed.fs FILE` は300フレーム動かしてから、600フレーム（実機の約10秒）を窓なし・音ありで測ります。実機の1フレームは 16.74 ms。M5（FORTH/Sigma 0.15.2）で11本のゲーム：1フレーム 4.3〜6.9 ms（Q*bert 4.28、Marble Madness 5.09、R-Type 5.29、Donkey Kong 5.74、Prince of Persia 6.90）。
 
-音をまとめて進める前（「音」を参照）は、Marble Madness は M5 で 12.09 ms でした。その時のほかの機械：
+同じ2本を3台で。音をまとめて進める（「音」を参照）前と後：
 
 | 機械 | Marble Madness | R-Type |
 |---|---|---|
-| Apple M5（macOS） | 12.09 ms | 5.29 ms |
-| AMD Ryzen 7 7700（Windows 11） | 16.91 ms | 8.01 ms |
-| Intel Core i7-8700K（Ubuntu 26.04） | 29.6 ms | 12.2〜12.7 ms |
+| Apple M5（macOS） | 5.09 ms（前 12.09） | 5.29 ms |
+| AMD Ryzen 7 7700（Windows 11） | 7.78〜7.81 ms（前 16.91） | 8.01〜8.05 ms |
+| Intel Core i7-8700K（Ubuntu 26.04） | 11.88〜12.07 ms（前 29.6） | 12.09〜12.10 ms |
+
+3台とも、どれも実機の速さに届きます。
 
 ## 試験
 
