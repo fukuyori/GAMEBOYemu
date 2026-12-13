@@ -196,7 +196,7 @@ CREATE NEW-CLOCK CLOCK-BYTES ALLOT VARIABLE NEW-CLOCK? \ the clock read from the
  CART-RAM @ SAVED-RAM @ CART-RAM-SIZE @ MOVE
  MAPPER @ 1 = IF MULTICART? ELSE FALSE THEN MULTICART !
  FALSE RAM-ON ! 1 BANK-LO ! 0 BANK-HI ! 0 BANK-MODE !
- RTC 5 ERASE LATCHED 5 ERASE 0 RTC-BASE ! FALSE LATCH-0 !
+ RTC 5 ERASE LATCHED 5 ERASE CYCLES @ RTC-BASE ! FALSE LATCH-0 !
  CLOCK @ NEW-CLOCK? @ AND IF CLOCK-LOAD THEN ;
 
 \ ZIP files
@@ -219,6 +219,12 @@ CREATE NEW-CLOCK CLOCK-BYTES ALLOT VARIABLE NEW-CLOCK? \ the clock read from the
  a n R/O BIN OPEN-FILE THROW >R R@ ['] FILE-BYTES CATCH R> CLOSE-FILE DROP THROW ;
 : LOAD-GAME ( c-addr u -- ) \ .gb, .gbc, or a .zip with one of them; and game.sav beside it
  2DUP GAME-N ! GAME-A ! 2DUP ZIP-FILE? IF LOAD-ZIP ELSE LOAD-FILE THEN ;
+
+\ power on, also again (play.fs's F5): the mappers' registers as at first; the clock goes on, keeping its second
+: GAME-START ( -- )
+ CLOCK @ IF CYCLES @ RTC-TO THEN RTC-HALTED? IF RTC-BASE @ ELSE CYCLES @ RTC-BASE @ - THEN { part }
+ FALSE RAM-ON ! 1 BANK-LO ! 0 BANK-HI ! 0 BANK-MODE ! FALSE LATCH-0 !
+ GB-POWER-ON RTC-HALTED? IF part ELSE CYCLES @ part - THEN RTC-BASE ! ;
 
 \ writing game.sav
 : SAVE-CHECK ( -- ) \ a file of another size that came after the game started is not ours either: it stays

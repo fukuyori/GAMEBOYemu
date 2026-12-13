@@ -2,7 +2,32 @@
 
 1989年のゲームボーイ（DMG）です。メモリー、タイマー、シリアル、ジョイパッド、OAM DMA、割り込み、PPU、APU（音）を、[`emu/sm83`](../sm83/README.ja.md)のSM83 CPUの周りに作ってあります。[FORTH/Sigma](https://github.com/fukuyori/ForthSigma)のためにForthだけで書いてあります。[English](README.md)
 
-[計画](../../PLAN.md)の段階2から段階4です。遊ぶための窓、キー、音を出す装置は段階5です。
+[計画](../../PLAN.md)の段階2から段階5です。
+
+## 遊ぶ
+
+リポジトリの一番上から：
+
+```
+sigma emu/gb/play.fs [--gray] game.gb
+```
+
+`game.gb`は`.gb`、DMGでも動く`.gbc`、それを1つ入れた`.zip`です。窓は640 × 576（画面の4倍）で、DMGの画面のような緑です。`--gray`で灰色にします。
+
+| キー | ボタン |
+|---|---|
+| 矢印 | 十字 |
+| X | A |
+| Z | B |
+| Enter | スタート |
+| 右Shift | セレクト |
+| F2 | 一時停止（もう一度で続ける） |
+| F5 | 電源を入れ直す |
+| Esc、窓の閉じるボタン | 終わり |
+
+ゲームパッドの1つ目も使えます（macOS では FORTH/Sigma 0.15.2 以降と、Homebrew などの SDL3 が要ります）：十字、ハット、左のスティック。標準の配置のゲームパッドでは、Aは右か上のボタン、Bは下か左のボタン、セレクトはback、スタートはstart（ほかのものではBがボタン0か3、Aが1か2、セレクトが8か10、スタートが9か11）。音は48 kHzのステレオで、その流れが速さを決めます。音の装置がなければ、コンピューターの時計に合わせます。電池のあるゲームは、RAMを隣の`game.sav`に残します。300フレームごとに変わっていれば書き、終わりにも書きます（MBC3の時計も）。
+
+`INCLUDE emu/gb/play.fs`は語を読み込むだけです：`ALSO GB S" game.gb" GB-PLAY`。
 
 ## 使い方
 
@@ -22,6 +47,7 @@ PIXELS 160 * 80 + C@ .         \ 1行目の80番目の点の濃さ（0 白 .. 3 
 | `emu/gb/gb.fs` | 機械：メモリー、タイマー、シリアル、ジョイパッド、OAM DMA、I/Oレジスター、動かす繰り返し、ブートROMの後の状態 |
 | `emu/gb/apu.fs` | APU：4つのチャンネル、フレームシーケンサー、NR52の電源、波形RAM、標本とハイパスフィルター |
 | `emu/gb/ppu.fs` | PPU：モード、LYとLYC、STATの線、OAMの走査、モード3の長さ、VRAMとOAMを使えない時間、画面 |
+| `emu/gb/play.fs` | 窓で遊ぶ：色、キー、ゲームパッド、音の流れ、速さ、保存、コマンドライン。ホストの語は試験のために遅延語（`HOST-*`） |
 | `emu/gb/cartridge.fs` | カートリッジ：マッパーなし、MBC1（とMBC1Mのマルチカート）、MBC2、時計のあるMBC3（とMBC30）、MBC5。`LOAD-GAME`と`game.sav` |
 
 | 語 | 働き |
@@ -148,5 +174,7 @@ APUはPan Docs（Audio、Audio Registers、Audio details）と、gbdev wikiの�
   - Mealybug Tearoom（記録だけ）：24枚のうち1枚（`m2_win_en_toggle`）が同じ。残りは、モード3の間にレジスターが変わるところの数列が違う（BGPを書いた時の1点、フェッチャーの細かな時刻）。
 - `python3 emu/gb/tests/gambatte.py sigma FOLDER/gambatte/sound`：gambatteのDMG向けの試験を15フレームずつ動かし、名前で判定する。最後のフレームに音が聞こえるか（`testrom.fs --audio`：出力に送られているチャンネルのデジタルの値が0より大きい）、または左上のタイルの16進の数。数字の形は画面から覚える（gambatteのソースからは取らない）。139本全部が通る（ほかの3本はDMGの答えがない）。
 - `python3 emu/gb/tests/compare_gb.py sigma [programs] [seed] [frames]`：でたらめなプログラムを作り、この機械と`emu/gb/tests/gb_model.py`で動かす。モデルはこれと別に書いた素直なもので、1 T状態ずつ計算する。フレームごとに、VRAM・OAM・FFのページから読んだ値を全部、画面、状態、フィルターの前の音の標本を比べ（モデルのAPU`emu/gb/tests/apu_model.py`はT状態ごとに足す）、最後にメモリーを比べる。種1-5で20フレームのプログラムを40本ずつ、4000フレームが全部同じ。
+- `sigma emu/gb/tests/run-play.fs`：台本の時計・キー・窓・ゲームパッド・音の装置でplay.fsを動かす。キーとゲームパッド、`.gb` `.gbc` `.zip`と`game.sav`、音か時計が決める速さ、遅いコンピューター、遅れて始まる音の装置・始まらない音の装置、一時停止と電源の入れ直し、終わり。128件。
+- `sigma emu/gb/tests/try.fs FILE [frames [picture.ppm]]`：窓なしでゲームを動かし、250フレームごとにPC、変わった点の数、標本の一番低い値と高い値を出す。フレーム300からは、タイトルを抜けるため時々スタートとAを押す。
 - `python3 emu/gb/tests/test_model.py FOLDER`：モデルのCPUの命令をSingleStepTests/sm83と比べる。239の命令、239,000件が全部同じ。
 - わざと入れた誤りを1つずつ写しに入れる（LYの変わる時刻、オブジェクトの待ち、TACの癖、DMAの長さ、STATへの書き込みの癖、点の時刻、OAMの書き込みの隙間、窓の行、シリアルのビット、読み出しに見えるモード3の早い終わり、HALTの不具合、DMAとのぶつかり、オブジェクトの優先、TIMAの読み込み直し、モード2のSTATの元）と、音の誤り（パルスの最初の歩み、デューティーの形、NRx1の長さ、電源を入れた後の飛ばす進み、始める時の先の進み、エンベロープの1多い数え、負の向きの癖、7ビットのノイズ、波形RAMを使えない時、NR50の音量、DACの値、ゾンビモード、電源を切った時の消去、波形RAMの壊れ、進みと標本の順番）。どれも`compare_gb.py`が見つける。

@@ -2,7 +2,32 @@
 
 The Game Boy of 1989 (DMG): memory, timer, serial port, joypad, OAM DMA, interrupts, the PPU and the APU (sound), around the SM83 CPU of [`emu/sm83`](../sm83/README.md). It is written in Forth only, for [FORTH/Sigma](https://github.com/fukuyori/ForthSigma). [Japanese](README.ja.md)
 
-Stages 2 to 4 of [the plan](../../PLAN.md). The window, keys and the sound device of play come in stage 5.
+Stages 2 to 5 of [the plan](../../PLAN.md).
+
+## Play
+
+From the repository root:
+
+```
+sigma emu/gb/play.fs [--gray] game.gb
+```
+
+`game.gb` can be a `.gb`, a `.gbc` that runs on a DMG, or a `.zip` with one of them. The window is 640 × 576 (4 times the screen), in the greens of the DMG's screen; `--gray` shows grays instead.
+
+| Key | Button |
+|---|---|
+| Arrows | The cross |
+| X | A |
+| Z | B |
+| Enter | Start |
+| Right Shift | Select |
+| F2 | Pause (again: go on) |
+| F5 | Power on again |
+| Esc, or the window's close button | Quit |
+
+The first gamepad works too (FORTH/Sigma 0.15.2 or later with SDL3, for example from Homebrew, on macOS): the cross, the hat or the left stick; on a gamepad of the standard layout A is the right or the upper button, B the lower or the left one, select back and start start (on others B is button 0 or 3, A 1 or 2, select 8 or 10, start 9 or 11). The sound is 48 kHz stereo, and its stream sets the speed; without a sound device the game keeps to the computer's clock. A game with a battery keeps its RAM in `game.sav` beside it, written every 300 frames when it changed and at the end (with the clock of MBC3).
+
+`INCLUDE emu/gb/play.fs` only loads the words: `ALSO GB S" game.gb" GB-PLAY`.
 
 ## Use
 
@@ -22,6 +47,7 @@ PIXELS 160 * 80 + C@ .         \ the shade (0 white .. 3 black) of pixel 80 of l
 | `emu/gb/gb.fs` | The machine: memory, timer, serial, joypad, OAM DMA, the I/O registers, the loop, the state after the boot ROM |
 | `emu/gb/apu.fs` | The APU: the four channels, the frame sequencer, the power of NR52, wave RAM, the samples and the high-pass filter |
 | `emu/gb/ppu.fs` | The PPU: modes, LY and LYC, the STAT line, the OAM scan, the length of mode 3, VRAM and OAM locks, the picture |
+| `emu/gb/play.fs` | Playing in a window: colours, keys, the gamepad, the sound stream, the speed, the save, the command line. The host's words are deferred (`HOST-*`) for the tests |
 | `emu/gb/cartridge.fs` | The cartridges: no mapper, MBC1 (and the MBC1M multicart), MBC2, MBC3 with its clock (and MBC30), MBC5; `LOAD-GAME` and `game.sav` |
 
 | Word | What it does |
@@ -148,5 +174,7 @@ From the repository root (the test ROMs are those of [c-sp/game-boy-test-roms](h
   - Mealybug Tearoom (recorded only): 1 of 24 pictures is the same (`m2_win_en_toggle`); the rest differ in a few columns where registers change in mode 3 (the BGP glitch pixel, the fetcher's exact times).
 - `python3 emu/gb/tests/gambatte.py sigma FOLDER/gambatte/sound`: gambatte's tests for the DMG, 15 frames each, judged by their names: sound heard or not in the last frame (`testrom.fs --audio`: a channel sent to an output with a digital output above 0), or the hex number in the top-left tiles (the glyphs are learnt from the screens, not taken from gambatte's source). 139 of 139 pass (3 more give no DMG result).
 - `python3 emu/gb/tests/compare_gb.py sigma [programs] [seed] [frames]`: makes programs at random and runs them in the machine and in `emu/gb/tests/gb_model.py`, a plain model written apart from it that works one T-state at a time. After every frame it compares every value read from VRAM, OAM and page FF, the picture, the state and the samples before the filter (the model's APU, `emu/gb/tests/apu_model.py`, adds up each T-state); at the end the memory. Seeds 1-5, 40 programs of 20 frames each: 4000 frames, all the same.
+- `sigma emu/gb/tests/run-play.fs`: the player with a scripted clock, keyboard, window, gamepads and sound device: the keys and the gamepad, `.gb` `.gbc` `.zip` and `game.sav`, the speed set by the sound or by the clock, a slow computer, a sound device that starts late or not at all, pause and power on again, the end; 128 checks.
+- `sigma emu/gb/tests/try.fs FILE [frames [picture.ppm]]`: runs a game without a window and reports every 250 frames the PC, the pixels changed and the lowest and highest sample; from frame 300 it presses start and A now and then to get past a title.
 - `python3 emu/gb/tests/test_model.py FOLDER`: checks the instructions of the model's CPU against SingleStepTests/sm83: 239 opcodes, 239,000 cases, all the same.
 - Faults planted one at a time in a copy (the LY change, an object penalty, the TAC glitch, the length of DMA, the STAT write quirk, the pixel times, the OAM write gap, the window line, the bits of serial, the early end of mode 3 for reads, the HALT bug, DMA conflicts, object priority, the TIMA reload, the mode 2 STAT source), and in the sound (a pulse channel's first step, a duty waveform, the length from NRx1, the skipped tick after power on, the trigger's look-ahead, the envelope's extra count, the negate quirk, the 7-bit noise, the wave RAM lock, NR50's volume, the DAC's levels, zombie mode, clearing at power off, the wave RAM corruption, the order of ticks and samples): each makes `compare_gb.py` fail.
