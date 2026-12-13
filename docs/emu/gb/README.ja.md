@@ -1,8 +1,8 @@
 # ゲームボーイ（DMG、Forthで書いた機械）
 
-1989年のゲームボーイ（DMG）です。メモリー、タイマー、シリアル、ジョイパッド、OAM DMA、割り込み、PPUを、[`emu/sm83`](../sm83/README.ja.md)のSM83 CPUの周りに作ってあります。[FORTH/Sigma](https://github.com/fukuyori/ForthSigma)のためにForthだけで書いてあります。[English](README.md)
+1989年のゲームボーイ（DMG）です。メモリー、タイマー、シリアル、ジョイパッド、OAM DMA、割り込み、PPU、APU（音）を、[`emu/sm83`](../sm83/README.ja.md)のSM83 CPUの周りに作ってあります。[FORTH/Sigma](https://github.com/fukuyori/ForthSigma)のためにForthだけで書いてあります。[English](README.md)
 
-[計画](../../PLAN.md)の段階2です。音（段階3）と、MBC1のほかのマッパー（段階4）は後で作ります。遊ぶための窓、キー、音は段階5です。
+[計画](../../PLAN.md)の段階2と段階3です。MBC1のほかのマッパーは段階4、遊ぶための窓、キー、音を出す装置は段階5です。
 
 ## 使い方
 
@@ -20,6 +20,7 @@ PIXELS 160 * 80 + C@ .         \ 1行目の80番目の点の濃さ（0 白 .. 3 
 | ファイル | 中身 |
 |---|---|
 | `emu/gb/gb.fs` | 機械：メモリー、タイマー、シリアル、ジョイパッド、OAM DMA、I/Oレジスター、動かす繰り返し、ブートROMの後の状態 |
+| `emu/gb/apu.fs` | APU：4つのチャンネル、フレームシーケンサー、NR52の電源、波形RAM、標本とハイパスフィルター |
 | `emu/gb/ppu.fs` | PPU：モード、LYとLYC、STATの線、OAMの走査、モード3の長さ、VRAMとOAMを使えない時間、画面 |
 | `emu/gb/cartridge.fs` | `LOAD-GAME`：マッパーなし、またはMBC1の`.gb`ファイル（段階4で残りを足す） |
 
@@ -32,6 +33,9 @@ PIXELS 160 * 80 + C@ .         \ 1行目の80番目の点の濃さ（0 白 .. 3 
 | `PIXELS` | 160 × 144バイト。パレットを通した後の濃さ0から3 |
 | `KEYS! ( keys -- )` | 押しているキー。ビット0-7が右、左、上、下、A、B、セレクト、スタート |
 | `SERIAL-SENT` | 遅延語。送り始めるバイトごとに呼ぶ（試験のため） |
+| `SAMPLES` `SAMPLE#` | `SAMPLES-TAKEN`の後に作った音：左右16ビットずつの組が`SAMPLE#`個、1秒48,000個、フィルターを通した後（多くて2048個。1フレームに約804個） |
+| `RAW-L` `RAW-R` | 同じ標本のフィルターの前の値。1つ1セル（試験のため） |
+| `SAMPLES-TAKEN` | 1フレームの標本を使った後、入れ物を空にする |
 | `FRAME-DONE` `BLANK-FRAME` | Vブランクが始まると立つ。LCDを入れた後の1フレームは、本物のDMGでは映らない |
 
 ## 時間
@@ -94,9 +98,19 @@ LCDを入れると、その時刻に0行目が始まります（OAMの走査な�
 
 画面：PPUは1行をそのモード3の終わりに描きます。点xはドット94 + x + SCXの余り、+ 窓の中なら6、+ その点か左にあるオブジェクトの分に出ていきます。モード3の間にLCDC、SCY、SCX、BGP、OBP0、OBP1、WY、WXに書くと、その前に出ていった点を先に描きます。オブジェクトはOAMの走査で選び、そのバイト、タイル、レジスターは点を描く時に読みます。
 
+## 音
+
+APUはPan Docs（Audio、Audio Registers、Audio details）と、gbdev wikiの「Gameboy sound hardware」（1と読めるビット、デューティーの形、フレームシーケンサーの段、ノイズの割る数、NR52の電源）に従います。必要になった時に計算します：FF10-FF3Fに触れた時、DIVに書いた時、フレームの終わりに、その時刻まで（`APU-TO`）。
+
+- チャンネル1と2（パルス。1にはスイープ）、3（波形）、4（ノイズ）。長さのカウンター（64、波形は256）、エンベロープ、影の値を持つスイープ、負の向きの癖とあふれの確かめ。各チャンネルのDAC（NRx2のビット7-3、NR30のビット7）を切るとチャンネルも止まる。
+- フレームシーケンサーはDIVのビット4（SYSのビット12）が1から0になる時に進む（DIVに書いた時も）。長さは段0 2 4 6、スイープは2 6、エンベロープは7。長さを数えない段の前に長さを有効にした時の余分な1回、その時に長さ0で始めると63（255）、次の段が7の時のエンベロープの1多い数え、周期0を8と数えること。
+- 電源：NR52のビット7を0にするとNR10-NR51が0になり、長さのカウンターのほかは書けなくなる（DMGと同じ）。1にすると次の段は0、デューティーの位置は0、波形の標本は0。波形RAMは残る。
+- 波形チャンネルが動いている時の波形RAM：チャンネルが読むT状態にだけ、その読んでいるバイトに触れる。ほかの時は$FFと読め、書き込みは消える。読む2 T状態前に始めると、波形RAMの頭が書き換わる（DMG）。
+- 出力：DACはデジタルのdを15 - 2dにする（切れている時は0）。NR51で各チャンネルを左右に送り、NR50の音量 + 1を掛ける。1秒48,000個の標本nは、その時間のT状態の平均の64倍（多くて30720）。速い音でも折り返しがない。その後Pan Docsのハイパスフィルター（DMGの係数：1 T状態0.999958、1標本0.996337）。DACが1つも入っていなければ0。
+
 ## ブートROMの後
 
-`GB-POWER-ON`：CPUの`POWER-ON`のレジスター、IF $01、IE 0、LCDC $91、STAT 0（$85と読める）、BGP $FC、OBP0とOBP1 $FF、SCY SCX WY WX LYC 0、音のレジスターはブートROMが残す値、DMA $FF、SYS $ABCC（DIV $AB）、PPUは153行のドット400（LY 0、モード1）。SYSとPPUのずれはmooneyeの`boot_div`、`boot_hwio`とPPUの試験から決めました。
+`GB-POWER-ON`：CPUの`POWER-ON`のレジスター、IF $01、IE 0、LCDC $91、STAT 0（$85と読める）、BGP $FC、OBP0とOBP1 $FF、SCY SCX WY WX LYC 0、音のレジスターはブートROMが残す値（チャンネル1はブートの音の周期$7C1のまま動いていて、位置2、次の歩みは時刻24、音量0。フレームシーケンサーの次の段は1。波形RAMはgbdev wikiにあるDMGの1台の値）、DMA $FF、SYS $ABCC（DIV $AB）、PPUは153行のドット400（LY 0、モード1）。SYSとPPUのずれはmooneyeの`boot_div`、`boot_hwio`とPPUの試験から決めました。
 
 ## ここで決めたこと
 
@@ -107,6 +121,7 @@ LCDを入れると、その時刻に0行目が始まります（OAMの走査な�
 - どの割り込みに入るかは、PCの上位を積むMサイクルで決め、その時にIFのそのビットを0にする。
 - 点xはドット94 + xに出ていく：記録だけのmealybugの試験に合わせた。
 - SYSは$ABCCから、PPUは153行のドット400から始まる。
+- 音（Blarggの`dmg_sound`とgambatteの音の試験から）：波形チャンネルの最初の読み出しは、始めてから周期 + 6 T状態。読む2 T状態前に始めると波形RAMが壊れる。パルスの最初の歩みは周期 + 8 T状態で、出力のビットは歩むたびに取る（デューティーを変えると次の歩みから。電源を入れた後は0）。鳴っている時のNRx2への書き込みは、Pan Docsの「ゾンビモード」のとおり音量を変え、エンベロープの間隔と向きもすぐに変える。DIVのビット4が1の時（書き込みの4 T状態後）に電源を入れると、最初の進みは何もせず、長さも数えない。始める時は、次の4 T状態の中の進みを先に済ませる。スイープがチャンネル1を止めたそのサイクルには、NR52はまだ動いていると見せる。上のブートの後の状態。
 - OAM DMAの間、写す元のバスのCPUはDMAが写しているバイトを読む。DMAをやり直した時、止まる方のバイトは古い元から来る。
 
 ## 試験
@@ -114,9 +129,10 @@ LCDを入れると、その時刻に0行目が始まります（OAMの走査な�
 リポジトリの一番上から（試験ROMは[c-sp/game-boy-test-roms](https://github.com/c-sp/game-boy-test-roms) v7.0。このリポジトリにはない）：
 
 - `python3 emu/gb/tests/suite.py sigma FOLDER [blargg mooneye acid mealybug]`：DMGに当てはまるROMを`emu/gb/tests/testrom.fs`で動かし、画面は`emu/gb/tests/screens.py`で比べる。
-  - 通る：Blarggの`cpu_instrs`、`instr_timing`、`mem_timing`、`mem_timing-2`、`halt_bug`。dmg-acid2。mooneye：`acceptance`のDMG向けの66本のうち65本（タイマー、割り込み、HALT、EIとDI、命令の時間、OAM DMA、PPU、シリアル、ブートの後の状態、レジスターのビット。`oam_dma/sources-GS`のほか全部）と、`emulator-only`のMBC1の12本（マルチカートのほか）とMBC2の`bits_unused`。
-  - まだ通らない：Blarggの`dmg_sound`（段階3）。mooneyeのMBC2、MBC5、MBC1のマルチカート、`oam_dma/sources-GS`（RAMのあるMBC5）（段階4）。Blarggの`oam_bug`：OAMの不具合は作らない（計画で決めた）。
+  - 通る：Blarggの`cpu_instrs`、`instr_timing`、`mem_timing`、`mem_timing-2`、`halt_bug`、`dmg_sound`（12本全部）。dmg-acid2。mooneye：`acceptance`のDMG向けの66本のうち65本（タイマー、割り込み、HALT、EIとDI、命令の時間、OAM DMA、PPU、シリアル、ブートの後の状態、レジスターのビット。`oam_dma/sources-GS`のほか全部）と、`emulator-only`のMBC1の12本（マルチカートのほか）とMBC2の`bits_unused`。
+  - まだ通らない：mooneyeのMBC2、MBC5、MBC1のマルチカート、`oam_dma/sources-GS`（RAMのあるMBC5）（段階4）。Blarggの`oam_bug`：OAMの不具合は作らない（計画で決めた）。
   - Mealybug Tearoom（記録だけ）：24枚のうち1枚（`m2_win_en_toggle`）が同じ。残りは、モード3の間にレジスターが変わるところの数列が違う（BGPを書いた時の1点、フェッチャーの細かな時刻）。
-- `python3 emu/gb/tests/compare_gb.py sigma [programs] [seed] [frames]`：でたらめなプログラムを作り、この機械と`emu/gb/tests/gb_model.py`で動かす。モデルはこれと別に書いた素直なもので、1 T状態ずつ計算する。フレームごとに、VRAM・OAM・FFのページから読んだ値を全部、画面、状態を比べ、最後にメモリーを比べる。種1-5で20フレームのプログラムを40本ずつ、4000フレームが全部同じ。
+- `python3 emu/gb/tests/gambatte.py sigma FOLDER/gambatte/sound`：gambatteのDMG向けの試験を15フレームずつ動かし、名前で判定する。最後のフレームに音が聞こえるか（`testrom.fs --audio`：出力に送られているチャンネルのデジタルの値が0より大きい）、または左上のタイルの16進の数。数字の形は画面から覚える（gambatteのソースからは取らない）。139本全部が通る（ほかの3本はDMGの答えがない）。
+- `python3 emu/gb/tests/compare_gb.py sigma [programs] [seed] [frames]`：でたらめなプログラムを作り、この機械と`emu/gb/tests/gb_model.py`で動かす。モデルはこれと別に書いた素直なもので、1 T状態ずつ計算する。フレームごとに、VRAM・OAM・FFのページから読んだ値を全部、画面、状態、フィルターの前の音の標本を比べ（モデルのAPU`emu/gb/tests/apu_model.py`はT状態ごとに足す）、最後にメモリーを比べる。種1-5で20フレームのプログラムを40本ずつ、4000フレームが全部同じ。
 - `python3 emu/gb/tests/test_model.py FOLDER`：モデルのCPUの命令をSingleStepTests/sm83と比べる。239の命令、239,000件が全部同じ。
-- わざと入れた誤りを1つずつ写しに入れる（LYの変わる時刻、オブジェクトの待ち、TACの癖、DMAの長さ、STATへの書き込みの癖、点の時刻、OAMの書き込みの隙間、窓の行、シリアルのビット、読み出しに見えるモード3の早い終わり、HALTの不具合、DMAとのぶつかり、オブジェクトの優先、TIMAの読み込み直し、モード2のSTATの元）。どれも`compare_gb.py`が見つける。
+- わざと入れた誤りを1つずつ写しに入れる（LYの変わる時刻、オブジェクトの待ち、TACの癖、DMAの長さ、STATへの書き込みの癖、点の時刻、OAMの書き込みの隙間、窓の行、シリアルのビット、読み出しに見えるモード3の早い終わり、HALTの不具合、DMAとのぶつかり、オブジェクトの優先、TIMAの読み込み直し、モード2のSTATの元）と、音の誤り（パルスの最初の歩み、デューティーの形、NRx1の長さ、電源を入れた後の飛ばす進み、始める時の先の進み、エンベロープの1多い数え、負の向きの癖、7ビットのノイズ、波形RAMを使えない時、NR50の音量、DACの値、ゾンビモード、電源を切った時の消去、波形RAMの壊れ、進みと標本の順番）。どれも`compare_gb.py`が見つける。

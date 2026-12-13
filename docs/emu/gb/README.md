@@ -1,8 +1,8 @@
 # Game Boy (DMG, a machine written in Forth)
 
-The Game Boy of 1989 (DMG): memory, timer, serial port, joypad, OAM DMA, interrupts and the PPU, around the SM83 CPU of [`emu/sm83`](../sm83/README.md). It is written in Forth only, for [FORTH/Sigma](https://github.com/fukuyori/ForthSigma). [Japanese](README.ja.md)
+The Game Boy of 1989 (DMG): memory, timer, serial port, joypad, OAM DMA, interrupts, the PPU and the APU (sound), around the SM83 CPU of [`emu/sm83`](../sm83/README.md). It is written in Forth only, for [FORTH/Sigma](https://github.com/fukuyori/ForthSigma). [Japanese](README.ja.md)
 
-Stage 2 of [the plan](../../PLAN.md). Sound (stage 3) and the mappers other than MBC1 (stage 4) come later; the window, keys and sound of play come in stage 5.
+Stages 2 and 3 of [the plan](../../PLAN.md). The mappers other than MBC1 come in stage 4; the window, keys and the sound device of play in stage 5.
 
 ## Use
 
@@ -20,6 +20,7 @@ PIXELS 160 * 80 + C@ .         \ the shade (0 white .. 3 black) of pixel 80 of l
 | File | What it has |
 |---|---|
 | `emu/gb/gb.fs` | The machine: memory, timer, serial, joypad, OAM DMA, the I/O registers, the loop, the state after the boot ROM |
+| `emu/gb/apu.fs` | The APU: the four channels, the frame sequencer, the power of NR52, wave RAM, the samples and the high-pass filter |
 | `emu/gb/ppu.fs` | The PPU: modes, LY and LYC, the STAT line, the OAM scan, the length of mode 3, VRAM and OAM locks, the picture |
 | `emu/gb/cartridge.fs` | `LOAD-GAME`: a `.gb` file without a mapper or with MBC1 (stage 4 adds the rest) |
 
@@ -32,6 +33,9 @@ PIXELS 160 * 80 + C@ .         \ the shade (0 white .. 3 black) of pixel 80 of l
 | `PIXELS` | 160 × 144 bytes, shades 0 to 3 after the palettes |
 | `KEYS! ( keys -- )` | The keys held: bits 0-7 right, left, up, down, A, B, select, start |
 | `SERIAL-SENT` | Deferred, called with each byte that a transfer starts to send (for the tests) |
+| `SAMPLES` `SAMPLE#` | The sound made since `SAMPLES-TAKEN`: `SAMPLE#` frames of left and right, 16 bits each, 48,000 a second, after the filter (at most 2048; about 804 a frame) |
+| `RAW-L` `RAW-R` | The same samples before the filter, a cell each (for the tests) |
+| `SAMPLES-TAKEN` | Empties the buffers, after a frame's samples are used |
 | `FRAME-DONE` `BLANK-FRAME` | Set when V-blank starts; the frame after the LCD is turned on is not shown on a real DMG |
 
 ## Time
@@ -94,9 +98,19 @@ Turning the LCD on starts line 0 at that T-state, without OAM scan. Turning it o
 
 Pictures: the PPU draws a line at the end of its mode 3. Pixel x leaves the PPU at dot 94 + x + SCX mod 8, + 6 when it is in the window, + the penalties of the objects at or left of it; a write to LCDC, SCY, SCX, BGP, OBP0, OBP1, WY or WX during mode 3 first draws the pixels that left before it. Objects are chosen at the OAM scan; their bytes, the tiles and the registers are read when the pixels are drawn.
 
+## Sound
+
+The APU follows Pan Docs (Audio, Audio Registers, Audio details) and the gbdev wiki's "Gameboy sound hardware" (the bits that read as 1, the duty waveforms, the steps of the frame sequencer, the divisors of the noise, the power of NR52). It is worked out lazily: up to a cycle at each access to FF10-FF3F, at a write to DIV and at the end of a frame (`APU-TO`).
+
+- Channels 1 and 2 (pulse, 1 with the sweep), 3 (wave), 4 (noise); length counters (64, 256 for the wave), envelopes, the sweep with its shadow, the negate quirk and the overflow checks; the DAC of each channel (NRx2 bits 7-3, NR30 bit 7) turns it off.
+- The frame sequencer ticks when DIV bit 4 (SYS bit 12) falls, also from a write to DIV: length at steps 0 2 4 6, sweep at 2 6, envelope at 7. The extra length clock when length is enabled before a step that does not clock it, a trigger with length 0 then giving 63 (255), the envelope's extra count when the next step is 7, and period 0 counting as 8.
+- Power: NR52 bit 7 off clears NR10-NR51 and stops writes to them but the length counters (as on the DMG); on, the next step is 0, the duty positions 0 and the wave's sample 0. Wave RAM is kept.
+- Wave RAM while the wave channel runs: only at the T-state it reads, and then the byte it reads; else reads give $FF and writes are lost. A trigger 2 T-states before it reads rewrites the start of wave RAM (DMG).
+- Output: a DAC turns digital d into 15 - 2d (0 when off), NR51 sends each channel left and right, NR50 multiplies by its volume + 1. Sample n of 48,000 a second is the mean over the T-states of its time, times 64 (at most 30720): no aliasing from fast tones. Then the high-pass filter of Pan Docs with the DMG's factor (0.999958 a T-state, 0.996337 a sample); without a DAC on it gives 0.
+
 ## After the boot ROM
 
-`GB-POWER-ON`: the registers of `POWER-ON` of the CPU, IF $01, IE 0, LCDC $91, STAT 0 (reads $85), BGP $FC, OBP0 and OBP1 $FF, SCY SCX WY WX LYC 0, the sound registers as the boot ROM leaves them, DMA $FF, SYS $ABCC (DIV $AB), and the PPU at dot 400 of line 153 (LY 0, mode 1). The phase of SYS and of the PPU comes from mooneye's `boot_div` and `boot_hwio` and the PPU tests.
+`GB-POWER-ON`: the registers of `POWER-ON` of the CPU, IF $01, IE 0, LCDC $91, STAT 0 (reads $85), BGP $FC, OBP0 and OBP1 $FF, SCY SCX WY WX LYC 0, the sound registers as the boot ROM leaves them (channel 1 still running the boot sound, period $7C1, at position 2 with its next step at cycle 24, volume 0; the frame sequencer's next step 1; wave RAM as on one DMG of the gbdev wiki), DMA $FF, SYS $ABCC (DIV $AB), and the PPU at dot 400 of line 153 (LY 0, mode 1). The phase of SYS and of the PPU comes from mooneye's `boot_div` and `boot_hwio` and the PPU tests.
 
 ## Decided here
 
@@ -107,6 +121,7 @@ The documents do not say these; each is set by tests that pass on a DMG:
 - The interrupt is chosen, and its bit of IF cleared, at the M-cycle in which the high byte of PC is pushed.
 - Pixel x leaves at dot 94 + x: set to the mealybug tests, which are only recorded.
 - SYS starts at $ABCC and the PPU at dot 400 of line 153.
+- Sound, from Blargg's `dmg_sound` and gambatte's sound tests: the wave channel's first read 6 T-states after the period from a trigger, the corruption of wave RAM by a trigger 2 T-states before a read; a pulse channel's first step 8 T-states after its period from a trigger, its output bit taken at each step (so a change of duty shows at the next step; 0 after power on); a write to NRx2 while the channel runs changes the volume as Pan Docs' "zombie mode" says and the envelope's pace and direction at once; when the APU is turned on while DIV bit 4 is 1 (4 T-states after the write) the first tick does nothing and does not clock length; a trigger counts a tick of the next 4 T-states as before it; NR52 still shows channel 1 on in the cycle when the sweep turns it off; the boot state above.
 - During OAM DMA the CPU on the bus of the source reads the byte that DMA moves; a byte for the DMA that a restart stops comes from the old source.
 
 ## Tests
@@ -114,9 +129,10 @@ The documents do not say these; each is set by tests that pass on a DMG:
 From the repository root (the test ROMs are those of [c-sp/game-boy-test-roms](https://github.com/c-sp/game-boy-test-roms) v7.0, not in this repository):
 
 - `python3 emu/gb/tests/suite.py sigma FOLDER [blargg mooneye acid mealybug]`: runs the ROMs that apply to a DMG with `emu/gb/tests/testrom.fs`, and compares pictures with `emu/gb/tests/screens.py`.
-  - Pass: Blargg `cpu_instrs`, `instr_timing`, `mem_timing`, `mem_timing-2`, `halt_bug`; dmg-acid2; mooneye: 65 of the 66 DMG tests of `acceptance` (timer, interrupts, HALT, EI and DI, the timing of the instructions, OAM DMA, PPU, serial, the boot state, the bits of the registers; all but `oam_dma/sources-GS`), and in `emulator-only` the 12 of MBC1 but the multicart, and MBC2 `bits_unused`.
-  - Not yet: Blargg `dmg_sound` (stage 3), mooneye MBC2, MBC5, the MBC1 multicart and `oam_dma/sources-GS` (MBC5 with RAM) (stage 4). Blargg `oam_bug`: the OAM bug is not made (decided in the plan).
+  - Pass: Blargg `cpu_instrs`, `instr_timing`, `mem_timing`, `mem_timing-2`, `halt_bug`, `dmg_sound` (all 12); dmg-acid2; mooneye: 65 of the 66 DMG tests of `acceptance` (timer, interrupts, HALT, EI and DI, the timing of the instructions, OAM DMA, PPU, serial, the boot state, the bits of the registers; all but `oam_dma/sources-GS`), and in `emulator-only` the 12 of MBC1 but the multicart, and MBC2 `bits_unused`.
+  - Not yet: mooneye MBC2, MBC5, the MBC1 multicart and `oam_dma/sources-GS` (MBC5 with RAM) (stage 4). Blargg `oam_bug`: the OAM bug is not made (decided in the plan).
   - Mealybug Tearoom (recorded only): 1 of 24 pictures is the same (`m2_win_en_toggle`); the rest differ in a few columns where registers change in mode 3 (the BGP glitch pixel, the fetcher's exact times).
-- `python3 emu/gb/tests/compare_gb.py sigma [programs] [seed] [frames]`: makes programs at random and runs them in the machine and in `emu/gb/tests/gb_model.py`, a plain model written apart from it that works one T-state at a time. After every frame it compares every value read from VRAM, OAM and page FF, the picture and the state; at the end the memory. Seeds 1-5, 40 programs of 20 frames each: 4000 frames, all the same.
+- `python3 emu/gb/tests/gambatte.py sigma FOLDER/gambatte/sound`: gambatte's tests for the DMG, 15 frames each, judged by their names: sound heard or not in the last frame (`testrom.fs --audio`: a channel sent to an output with a digital output above 0), or the hex number in the top-left tiles (the glyphs are learnt from the screens, not taken from gambatte's source). 139 of 139 pass (3 more give no DMG result).
+- `python3 emu/gb/tests/compare_gb.py sigma [programs] [seed] [frames]`: makes programs at random and runs them in the machine and in `emu/gb/tests/gb_model.py`, a plain model written apart from it that works one T-state at a time. After every frame it compares every value read from VRAM, OAM and page FF, the picture, the state and the samples before the filter (the model's APU, `emu/gb/tests/apu_model.py`, adds up each T-state); at the end the memory. Seeds 1-5, 40 programs of 20 frames each: 4000 frames, all the same.
 - `python3 emu/gb/tests/test_model.py FOLDER`: checks the instructions of the model's CPU against SingleStepTests/sm83: 239 opcodes, 239,000 cases, all the same.
-- Faults planted one at a time in a copy (the LY change, an object penalty, the TAC glitch, the length of DMA, the STAT write quirk, the pixel times, the OAM write gap, the window line, the bits of serial, the early end of mode 3 for reads, the HALT bug, DMA conflicts, object priority, the TIMA reload, the mode 2 STAT source): each makes `compare_gb.py` fail.
+- Faults planted one at a time in a copy (the LY change, an object penalty, the TAC glitch, the length of DMA, the STAT write quirk, the pixel times, the OAM write gap, the window line, the bits of serial, the early end of mode 3 for reads, the HALT bug, DMA conflicts, object priority, the TIMA reload, the mode 2 STAT source), and in the sound (a pulse channel's first step, a duty waveform, the length from NRx1, the skipped tick after power on, the trigger's look-ahead, the envelope's extra count, the negate quirk, the 7-bit noise, the wave RAM lock, NR50's volume, the DAC's levels, zombie mode, clearing at power off, the wave RAM corruption, the order of ticks and samples): each makes `compare_gb.py` fail.

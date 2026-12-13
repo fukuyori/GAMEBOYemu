@@ -4,6 +4,8 @@
 \ Mooneye's ROMs end with LD B,B; they pass when B C D E H L are 3 5 8 13 21 34, fail when all are 42.
 \ Other ROMs (dmg-acid2 and the like) run the given frames (default 600); --ppm writes the last picture in the
 \ shades of c-sp/game-boy-test-roms (FF, AA, 55, 00) for comparing with its PNG files.
+\ --audio prints at the end "audio: heard" when a channel that NR51 sends to an output had a digital output above 0
+\ in the last frame, else "audio: silent" (gambatte's _outaudio1 and _outaudio0 tests; DAC levels alone are silence).
 INCLUDE emu/gb/gb.fs
 INCLUDE emu/gb/cartridge.fs
 ALSO SM83 ALSO GB DEFINITIONS DECIMAL
@@ -31,20 +33,24 @@ CREATE GREYS $FF C, $AA C, $55 C, $00 C,
  R> CLOSE-FILE THROW ;
 
 VARIABLE FRAMES 600 FRAMES !
+VARIABLE AUDIO?
+: WATCH-AUDIO ( -- ) SAMPLES-TAKEN FALSE HEARD ! ; \ after a frame: only the last frame counts
 : RESULT ( -- 0 passed | 1 failed | 2 running )
  LD-B-B @ IF FIBONACCI? IF ." mooneye: passed" 0 ELSE ." mooneye: failed, A " R.A @ HEX . ." BC " R.BC @ . ." DE " R.DE @ . ." HL " R.HL @ . DECIMAL 1 THEN EXIT THEN
  S" Passed" SENT? IF 0 EXIT THEN S" Failed" SENT? IF 1 EXIT THEN
  MEMORY-DONE? IF OUT# @ 0= IF MEMORY-TEXT THEN 0 CART@ IF 1 ELSE 0 THEN EXIT THEN 2 ;
 : RUN-ROM ( -- result )
- FRAMES @ 0 ?DO FRAME LD-B-B @ IF LEAVE THEN RESULT DUP 2 = IF DROP ELSE UNLOOP EXIT THEN LOOP
+ FRAMES @ 0 ?DO I IF WATCH-AUDIO THEN FRAME LD-B-B @ IF LEAVE THEN RESULT DUP 2 = IF DROP ELSE UNLOOP EXIT THEN LOOP
  RESULT DUP 2 = IF SIGNED? IF MEMORY-TEXT THEN THEN ;
 : OPTIONS ( -- c-addr u ) \ the name of the game
  BEGIN NEXT-ARG 2DUP S" --ppm" COMPARE 0= IF 2DROP NEXT-ARG DUP PPM# ! PPM-NAME SWAP MOVE ELSE
-  2DUP S" --frames" COMPARE 0= IF 2DROP NEXT-ARG S>NUMBER? 2DROP FRAMES ! ELSE EXIT THEN THEN AGAIN ;
+  2DUP S" --audio" COMPARE 0= IF 2DROP TRUE AUDIO? ! ELSE
+  2DUP S" --frames" COMPARE 0= IF 2DROP NEXT-ARG S>NUMBER? 2DROP FRAMES ! ELSE EXIT THEN THEN THEN AGAIN ;
 : MAIN ( -- )
  OPTIONS DUP 0= IF 2DROP ." usage: sigma emu/gb/tests/testrom.fs [--ppm FILE] [--frames N] GAME.gb" CR -4599 THROW THEN
- LOAD-GAME GB-POWER-ON 0 OUT# ! 0 LD-B-B !
+ LOAD-GAME GB-POWER-ON 0 OUT# ! 0 LD-B-B ! FALSE HEARD !
  RUN-ROM CR PPM# @ IF WRITE-PPM THEN
+ AUDIO? @ IF HEARD @ IF ." audio: heard" ELSE ." audio: silent" THEN CR THEN
  CASE 0 OF ." -- passed" CR ENDOF 1 OF ." -- failed" CR -4599 THROW ENDOF
   ." -- ran " FRAMES @ . ." frames, PC " R.PC @ HEX . DECIMAL CR ENDCASE ;
 MAIN BYE

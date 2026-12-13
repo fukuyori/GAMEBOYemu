@@ -53,6 +53,8 @@ VARIABLE DIV-BASE VARIABLE TIMA VARIABLE EDGES VARIABLE TMA VARIABLE TAC VARIABL
  LAST-RELOAD @ 4 + < IF DROP EXIT THEN TIMA ! ;
 : TMA-WRITE ( byte cycle -- ) DUP TIMER-TO OVER TMA ! LAST-RELOAD @ 4 + < IF TIMA ! ELSE DROP THEN ;
 
+INCLUDE emu/gb/apu.fs
+
 \ ---- The serial port, with the internal clock: bit 8 of SYS is the clock, and at each of its falling edges SB shifts
 \ a bit out to the left; nothing is connected, so 1 comes in. The 8th edge after the write to SC ends the byte.
 \ SB holds the value of when SB-LEFT edges were left; SERIAL-END is the time of the last edge.
@@ -81,16 +83,6 @@ VARIABLE STOPPED
  STOPPED @ IF JOY-LOW IF FALSE STOPPED ! 0 LOCKED ! 0 HALTED ! STOP-UPDATE THEN THEN ; \ the end of STOP
 \ STOP: DIV is reset, and the CPU waits for a key: it is locked as by an opcode that does not exist, until KEYS!
 :NONAME CYCLES @ DIV-WRITE JOY-LOW 0= IF TRUE STOPPED ! 1 LOCKED ! 1 HALTED ! STOP-UPDATE THEN ; IS STOP-HOOK
-
-\ ---- The sound registers FF10-FF3F: kept for the APU of stage 3; reads have their unused bits 1
-CREATE SOUND 48 ALLOT
-CREATE SOUND-MASK $80 C, $3F C, $00 C, $FF C, $BF C, $FF C, $3F C, $00 C, $FF C, $BF C, $7F C, $FF C, $9F C, $FF C,
- $BF C, $FF C, $FF C, $00 C, $00 C, $BF C, $00 C, $00 C, $70 C, $FF C, $FF C, $FF C, $FF C, $FF C, $FF C, $FF C,
- $FF C, $FF C, 16 ALLOT SOUND-MASK 32 + 16 ERASE
-CREATE SOUND-BOOT $80 C, $BF C, $F3 C, $FF C, $BF C, $00 C, $3F C, $00 C, $FF C, $BF C, $7F C, $FF C, $9F C, $FF C,
- $BF C, $00 C, $FF C, $00 C, $00 C, $BF C, $77 C, $F3 C, $F1 C,
-: SOUND@ ( address -- byte ) $FF10 - DUP SOUND + C@ SWAP SOUND-MASK + C@ OR ;
-: SOUND! ( byte address -- ) $FF10 - SOUND + C! ;
 
 \ ---- OAM DMA: byte i is copied at DMA-START + 4 i. From DMA-START to DMA-END it holds OAM and the bus it reads
 \ from: the VRAM bus (source 80-9F) or the external one (ROM, cartridge RAM, WRAM). The CPU cannot reach OAM then;
@@ -162,12 +154,12 @@ VARIABLE OLD-SRC VARIABLE OLD-START \ the DMA that runs until a restarted one st
   $FF44 OF LY @ ENDOF  $FF45 OF LYC @ ENDOF  $FF46 OF DMA-REG @ ENDOF  $FF47 OF BGP @ ENDOF
   $FF48 OF OBP0 @ ENDOF  $FF49 OF OBP1 @ ENDOF  $FF4A OF WY @ ENDOF  $FF4B OF WX @ ENDOF
   $FFFF OF R.IE @ ENDOF
-  DUP $FF10 $FF40 WITHIN IF DUP SOUND@ ELSE 255 THEN SWAP ENDCASE ;
+  DUP $FF10 $FF40 WITHIN IF DUP t APU-READ ELSE 255 THEN SWAP ENDCASE ;
 : REG! ( byte address cycle -- )
  { t } CASE
   $FF00 OF JOY-LOW >R $30 AND P1-SEL ! R> JOY-CHANGE ENDOF
   $FF01 OF t SB-WRITE ENDOF  $FF02 OF t SC-WRITE ENDOF
-  $FF04 OF DROP t SERIAL-DIV t SERIAL-TO t DIV-WRITE ENDOF  $FF05 OF t TIMA-WRITE ENDOF  $FF06 OF t TMA-WRITE ENDOF  $FF07 OF t TAC-WRITE ENDOF
+  $FF04 OF DROP t SERIAL-DIV t SERIAL-TO t APU-DIV t DIV-WRITE ENDOF  $FF05 OF t TIMA-WRITE ENDOF  $FF06 OF t TMA-WRITE ENDOF  $FF07 OF t TAC-WRITE ENDOF
   $FF0F OF 31 AND R.IF ! ENDOF
   $FF40 OF t CATCH-UP t LCDC-WRITE ENDOF  $FF41 OF STAT-WRITE ENDOF
   $FF42 OF t CATCH-UP SCY ! ENDOF  $FF43 OF t CATCH-UP SCX ! ENDOF
@@ -175,7 +167,7 @@ VARIABLE OLD-SRC VARIABLE OLD-START \ the DMA that runs until a restarted one st
   $FF47 OF t CATCH-UP BGP ! ENDOF  $FF48 OF t CATCH-UP OBP0 ! ENDOF  $FF49 OF t CATCH-UP OBP1 ! ENDOF
   $FF4A OF t CATCH-UP WY ! ENDOF  $FF4B OF t CATCH-UP WX ! ENDOF
   $FFFF OF R.IE ! ENDOF
-  DUP $FF10 $FF40 WITHIN IF 2DUP SOUND! THEN NIP ENDCASE ;
+  DUP $FF10 $FF40 WITHIN IF 2DUP t APU-WRITE THEN NIP ENDCASE ;
 
 \ ---- The I/O pages
 \ The PPU holds VRAM in mode 3 and OAM in modes 2 and 3; for reads, VRAM from dot 76 and OAM from dot 452 of the line
@@ -214,7 +206,7 @@ VARIABLE OLD-SRC VARIABLE OLD-START \ the DMA that runs until a restarted one st
 : FRAME ( -- ) \ to the start of the next V-blank, or a frame's time when the LCD is off
  FALSE FRAME-DONE ! CYCLES @ FRAME-CYCLES + BEGIN
   DUP NEXT-EVENT MIN RUN CYCLES @ EVENTS-TO STOP-UPDATE
- FRAME-DONE @ OVER CYCLES @ > 0= OR UNTIL DROP ;
+ FRAME-DONE @ OVER CYCLES @ > 0= OR UNTIL DROP CYCLES @ APU-TO ;
 
 \ ---- Power on: the state that the DMG boot ROM leaves at PC $0100
 VARIABLE BOOT-DIV $ABCC BOOT-DIV ! \ SYS at the start: DIV $AB
@@ -223,7 +215,7 @@ VARIABLE BOOT-DOT 400 BOOT-DOT !     \ the dot of line 153 at the start (LY read
  BUS-RESET RAM 65536 ERASE POWER-ON
  0 BOOT-DIV @ - DIV-BASE ! 0 TIMA ! 0 EDGES ! 0 TMA ! 0 TAC ! NEVER RELOAD-AT ! -100 LAST-RELOAD !
  0 SB ! 0 SB-LEFT ! 0 SC ! NEVER SERIAL-END ! 0 KEYS ! 0 P1-SEL ! FALSE STOPPED !
- SOUND 48 ERASE SOUND-BOOT SOUND 23 MOVE
+ APU-POWER-ON
  $FF DMA-REG ! FALSE DMA-ON ! 1 R.IF ! 0 R.IE !
  $91 LCDC ! 0 STAT-EN ! 0 SCY ! 0 SCX ! 0 LYC ! $FC BGP ! $FF OBP0 ! $FF OBP1 ! 0 WY ! 0 WX !
  0 BOOT-DOT @ - LINE-T ! 153 LINE ! 456 NEXT-DOT ! 0 LY ! 1 MODE ! LYC-CHECK FALSE STAT-LINE ! STAT-CHECK

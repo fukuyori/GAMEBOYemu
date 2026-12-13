@@ -26,12 +26,10 @@ mapper and no RAM. Everything else is worked out one T-state at a time, as the f
   WX during mode 3 first draws the pixels that left before its dot.
 """
 
+from apu_model import Apu
+
 NEVER = 1 << 62
 VECTOR = {1: 0x40, 2: 0x48, 4: 0x50, 8: 0x58, 16: 0x60}
-SOUND_MASK = bytes((0x80, 0x3F, 0x00, 0xFF, 0xBF, 0xFF, 0x3F, 0x00, 0xFF, 0xBF, 0x7F, 0xFF, 0x9F, 0xFF, 0xBF, 0xFF,
-                    0xFF, 0x00, 0x00, 0xBF, 0x00, 0x00, 0x70, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF)) + bytes(16)
-SOUND_BOOT = bytes((0x80, 0xBF, 0xF3, 0xFF, 0xBF, 0x00, 0x3F, 0x00, 0xFF, 0xBF, 0x7F, 0xFF, 0x9F, 0xFF, 0xBF, 0x00,
-                    0xFF, 0x00, 0x00, 0xBF, 0x77, 0xF3, 0xF1))
 SHIFT = (10, 4, 6, 8)
 
 
@@ -52,7 +50,7 @@ class Machine:
         self.reload_at = None; self.last_reload = -100
         self.sb = 0; self.sc = 0; self.left = 0
         self.keys = 0; self.p1 = 0
-        self.sound = bytearray(48); self.sound[:23] = SOUND_BOOT
+        self.apu = Apu(self)
         self.dma_reg = 0xFF; self.dma = None; self.old = None   # dma: src start hold old_src old_start; old: src start stop
         self.lcdc, self.stat_en, self.scy, self.scx, self.lyc = 0x91, 0, 0, 0, 0
         self.bgp, self.obp0, self.obp1, self.wy, self.wx = 0xFC, 0xFF, 0xFF, 0, 0
@@ -86,6 +84,7 @@ class Machine:
             if self.left and (self.sys(d) & 511) == 0: self.serial_edge()
             self.dma_dot(d)
             if self.lcdc & 128: self.ppu_dot(d)
+            self.apu.dot(d)
 
     # ---------------------------------------------------------------- DMA
     def dma_read(self, a):
@@ -290,7 +289,7 @@ class Machine:
         if a == 0xFF06: return self.tma
         if a == 0xFF07: return self.tac | 0xF8
         if a == 0xFF0F: return self.if_ | 0xE0
-        if 0xFF10 <= a < 0xFF40: return self.sound[a - 0xFF10] | SOUND_MASK[a - 0xFF10]
+        if 0xFF10 <= a < 0xFF40: return self.apu.read(a, t)
         if a == 0xFF41:
             v = 0x80 | self.stat_en | (4 if self.lyc_flag else 0)
             return v | self.read_mode(t) if self.lcdc & 128 else v
@@ -322,7 +321,7 @@ class Machine:
         elif a == 0xFF04:
             if self.left and self.sys(t) & 256: self.serial_edge()
             if self.sig: self.tick(t)
-            self.div_base = t; self.sig = False
+            self.apu.div_write(t); self.div_base = t; self.sig = False
         elif a == 0xFF05:
             if self.reload_at is not None: self.reload_at = None; self.tima = v
             elif t >= self.last_reload + 4: self.tima = v
@@ -355,7 +354,7 @@ class Machine:
             setattr(self, {0xFF42: 'scy', 0xFF43: 'scx', 0xFF47: 'bgp', 0xFF48: 'obp0', 0xFF49: 'obp1', 0xFF4A: 'wy',
                            0xFF4B: 'wx'}[a], v)
         elif a == 0xFFFF: self.ie = v
-        elif 0xFF10 <= a < 0xFF40: self.sound[a - 0xFF10] = v
+        elif 0xFF10 <= a < 0xFF40: self.apu.write(a, v, t)
 
     # ---------------------------------------------------------------- bus of the CPU
     def rd(self, a):
@@ -547,7 +546,7 @@ class Machine:
 
     def frame(self, keys):
         """As FRAME of gb.fs: to the end of the step at or after the start of V-blank, or 70224 T-states."""
-        self.set_keys(keys); self.frame_done = False; self.reads = []; target = self.t + 70224
+        self.set_keys(keys); self.frame_done = False; self.reads = []; self.apu.samples = []; target = self.t + 70224
         while True:
             self.step(); self.catch_up(self.t)
             if self.frame_done or self.t >= target: return

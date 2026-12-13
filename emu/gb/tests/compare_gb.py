@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 """Run short programs made at random in emu/gb/gb.fs and in gb_model.py; compare after every frame: every value read
 from VRAM, OAM and page FF (HRAM and the registers), the picture, and the state (T-state, registers, IME, HALT, IF,
-IE, LY, the mode, LY=LYC, the STAT line, TIMA, the system counter, SB, SC, the line and its T-state, EI); at the
+IE, LY, the mode, LY=LYC, the STAT line, TIMA, the system counter, SB, SC, the line and its T-state, EI) and the
+sound's samples (before the filter); at the
 end VRAM, WRAM, OAM and HRAM.
 From the repository root: python3 emu/gb/tests/compare_gb.py SIGMA [programs] [seed] [frames]
 The programs fill tiles, maps and OAM, then write and read the registers of the PPU, the timer, serial, the joypad,
 IF and IE, the sound and unused ones; read and write VRAM and OAM at any time, also during mode 3, wait for a line
 or a mode and change scroll, palettes, window and LCDC in mode 3; turn the LCD off and on; play with DIV, TAC, TIMA
 and TMA; start OAM DMA from ROM, WRAM or VRAM (from VRAM the CPU goes on in ROM during it) and read OAM about when it
-ends; write OAM just after mode 2 begins; use EI, DI, HALT and the HALT bug, with handlers for all five interrupts; and the keys change at each frame."""
+ends; write OAM just after mode 2 begins; power the APU on and off, set up and start its channels, write its
+registers one at a time, read and write wave RAM, read NR52 again and again, write DIV, start a channel about a
+tick after DIV is written, start the wave channel again just before it reads; use EI, DI, HALT and the HALT bug, with handlers for all five interrupts; and the keys change at each frame."""
 import random, subprocess, sys, tempfile
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
@@ -56,6 +59,48 @@ def program(rnd):
         v = rnd.randrange(256) | 0x80 if rnd.random() < .85 else rnd.randrange(128)
         reg(0x40, v); lcd[0] = bool(v & 128)
 
+    def sound():                                         # the APU
+        k = rnd.random()
+        if k < .08: reg(0x26, rnd.choice((0x80, 0x80, 0x00)))
+        elif k < .45:                                    # a channel set up and started
+            n = rnd.randrange(4); base = 0x10 + 5 * n
+            if n == 0: reg(0x10, rnd.choice((0, rnd.randrange(128), rnd.randrange(8) << 4 | rnd.randrange(8))))
+            if n == 2: reg(0x1A, rnd.choice((0x80, 0x80, 0)))
+            reg(base + 1, rnd.randrange(256))
+            if n != 2: reg(base + 2, rnd.choice((rnd.randrange(256), rnd.randrange(16) << 4 | rnd.randrange(8), 0x08)))
+            else: reg(0x1C, rnd.randrange(256))
+            if n != 3: reg(base + 3, rnd.randrange(256))
+            else: reg(0x22, rnd.choice((rnd.randrange(256), rnd.randrange(4) << 4 | rnd.randrange(16))))
+            reg(base + 4, rnd.choice((0x80, 0xC0, 0x40, 0)) | rnd.choice((7, rnd.randrange(8))))
+        elif k < .6:                                     # one register
+            r = rnd.choice(list(range(0x10, 0x27)) + [0x24, 0x25, 0x25, 0x14, 0x19, 0x1E, 0x23, 0x12, 0x17, 0x21])
+            reg(r, rnd.randrange(256))
+        elif k < .72:                                    # wave RAM, also while the channel runs
+            a = 0x30 + rnd.randrange(16)
+            if rnd.random() < .5: e((0xF0, a, 0x22))
+            else: reg(a, rnd.randrange(256))
+        elif k < .84:                                    # NR52 and the others read again and again
+            for _ in range(rnd.randrange(1, 6)):
+                e((0x00,) * rnd.randrange(4)); e((0xF0, rnd.choice((0x26, 0x26, rnd.randrange(0x10, 0x40))), 0x22))
+        elif k < .88: reg(0x04, 0)                       # DIV: the frame sequencer
+        elif k < .94:                                    # a trigger about a tick after DIV is written (8192 T-states)
+            n = rnd.choice((0, 1, 3)); base = 0x10 + 5 * n
+            reg(0x26, 0x80); reg(base + 1, rnd.choice((0x3F, 0x3F, 0x3F, 0x3E, rnd.randrange(64))))   # length 1: a tick then shows
+            reg(base + 2, rnd.choice((0xF1, 0x09, 0xA7, 0x18)))
+            # DIV is 0 at the write (the 3rd M-cycle of LDH), 4 T-states before the LDH ends; the tick comes 8192 later.
+            # Then a delay D, LD A (8) and the write 8 T-states into the LDH: the trigger is k T-states before the tick.
+            k = rnd.choice((-4, 0, 4, 4, 4, 8, 12)); d = 8192 - 4 - 16 - k   # a loop of n: 16n + 4; a NOP 4
+            loops, nops = divmod(d - 8, 16); assert nops % 4 == 0
+            reg(0x04, 0); e((0x06, loops - 255, 0x05, 0x20, 0xFD, 0x06, 255, 0x05, 0x20, 0xFD) + (0x00,) * (nops // 4))
+            reg(base + 4, rnd.choice((0xC0, 0xC0, 0xC0, 0x80, 0x40)) | 7)
+            for _ in range(rnd.randrange(1, 4)): e((0xF0, 0x26, 0x22))
+        elif k < .97:                                    # the wave channel started again just before it reads
+            reg(0x26, 0x80); reg(0x1A, 0x80); reg(0x1C, rnd.choice((0, 0x20))); reg(0x1D, rnd.choice((0xFE, 0xFD, 0xFC, 0xFA)))
+            reg(0x1E, 0x87); e((0x00,) * rnd.randrange(8)); reg(0x1E, 0x87); e((0x00,) * rnd.randrange(4))
+            reg(0x1A, 0)
+            for i in range(4): e((0xF0, 0x30 + i, 0x22))
+        else: e((0x06, rnd.randrange(1, 256), 0x05, 0x20, 0xFD))   # time
+
     e((0x31, 0xF0, 0xDF, 0x21, 0x00, 0xC1))             # LD SP,DFF0; LD HL,C100
     e((0xE5, 0x11, *w16(DMA_CODE), 0x0E, 0x80, 0x06, 0x16, 0x1A, 0xE2, 0x13, 0x0C, 0x05, 0x20, 0xF9, 0xE1))
     reg(0x40, 0); lcd[0] = False
@@ -75,6 +120,7 @@ def program(rnd):
     if rnd.random() < .7: e((0xFB,))
     for _ in range(rnd.randrange(60, 300)):
         if len(code) > HANDLERS - 0x150 - 160: break   # room for the longest action and the jump back
+        if rnd.random() < .25: sound(); continue
         k = rnd.random()
         if k < .16:
             r = rnd.choice((0x40, 0x41, 0x41, 0x42, 0x43, 0x45, 0x45, 0x47, 0x48, 0x49, 0x4A, 0x4B, 0x04, 0x05, 0x06, 0x07,
@@ -149,7 +195,7 @@ def program(rnd):
 def model_run(job):
     rom, keys = job; m = Machine(rom); out = []
     try:
-        for k in keys: m.frame(k); out.append((list(m.reads), m.state(), bytes(m.pixels)))
+        for k in keys: m.frame(k); out.append((list(m.reads), m.state(), bytes(m.pixels), list(m.apu.samples)))
     except ValueError as x: return out, f'model: {x}', b''
     return out, '', bytes(m.mem[0x8000:])
 
@@ -179,7 +225,7 @@ def main():
         for n, ((rom, keys), (want, error, mem)) in enumerate(zip(jobs, models)):
             data = Path(d, f'{n}.out').read_bytes() if Path(d, f'{n}.out').exists() else b''
             wrong = error; at = 0
-            for f, (reads, state, picture) in enumerate(want):
+            for f, (reads, state, picture, sound) in enumerate(want):
                 line = out.pop(0) if out else 'nothing'
                 got_reads, _, got_state = line.partition('= ')
                 try: gr = [int(v) for v in got_reads.split()]; gs = [int(v) for v in got_state.split()]
@@ -191,6 +237,16 @@ def main():
                 elif data[at:at + 23040] != picture:
                     i = next(i for i in range(23040) if at + i >= len(data) or data[at + i] != picture[i])
                     wrong = f'frame {f}: pixel {i % 160},{i // 160} is {data[at + i] if at + i < len(data) else None} not {picture[i]}'
+                if not wrong:
+                    got = []; at2 = at + 23040; ns = int.from_bytes(data[at2:at2 + 4], 'little', signed=True)
+                    for i in range(ns):
+                        p = at2 + 4 + 8 * i
+                        got.append((int.from_bytes(data[p:p + 4], 'little', signed=True),
+                                    int.from_bytes(data[p + 4:p + 8], 'little', signed=True)))
+                    if got != sound:
+                        i = next((i for i in range(min(len(got), len(sound))) if got[i] != sound[i]), min(len(got), len(sound)))
+                        wrong = f'frame {f}: sample {i} of {len(sound)} ({len(got)} made): {got[i:i + 3]} not {sound[i:i + 3]}'
+                    at = at2 + 4 + 8 * ns - 23040
                 if wrong: break
                 at += 23040; frames_done += 1
             if not wrong and not error and data[at:at + 32768] != mem:
