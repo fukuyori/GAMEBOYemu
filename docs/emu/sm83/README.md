@@ -28,6 +28,7 @@ R.A @ .                       \ 42
 | `HALTED` `HALT-BUG` `LOCKED` | After HALT; the next opcode is read twice; stopped by an opcode that does not exist |
 | `R.IE` `R.IF` | $FFFF and $FF0F. The machine keeps them here: after changing one, call `STOP-UPDATE` |
 | `STOP-HOOK` | Deferred, called by STOP (opcode $10). It does nothing until the machine sets it |
+| `INT-SYNC ( cycle -- )` | Deferred, called while an interrupt is taken, before the CPU chooses it: the machine brings its requests up to that cycle (the M-cycle of the high byte). It does nothing until the machine sets it |
 | `MAP-RAM` `MAP-ROM` `MAP-IO` `IO-READ-XT` `IO-WRITE-XT` `IO-CYCLE` | Memory and memory-mapped I/O, as in the 6502 of ForthSigma. `IO-CYCLE` is the first T-state of the M-cycle of the access |
 
 ### Time
@@ -36,7 +37,7 @@ Each M-cycle adds 4 to `CYCLES` before its access, so `IO-CYCLE` = `CYCLES` − 
 
 ### Interrupts
 
-`RUN` looks at the interrupts between instructions. When IME is 1 and `R.IE` AND `R.IF` has a bit among the low 5, the lowest one is taken: 5 M-cycles (two without memory, the high byte of PC, the low byte, one more), IME becomes 0, its bit of IF is cleared, and PC becomes $40, $48, $50, $58 or $60. The CPU looks at IE and IF after writing the high byte: when that write went to IE and left no interrupt, PC becomes 0 and IF does not change (as in mooneye's `ie_push`).
+`RUN` looks at the interrupts between instructions. When IME is 1 and `R.IE` AND `R.IF` has a bit among the low 5, the lowest one is taken: 5 M-cycles (two without memory, the high byte of PC, the low byte, one more), IME becomes 0, its bit of IF is cleared, and PC becomes $40, $48, $50, $58 or $60. The CPU chooses the interrupt after writing the high byte, from IE and IF as they are at the M-cycle of that write (it calls `INT-SYNC` with its first T-state), and clears its bit of IF then; a request after that waits for the next one. When the write went to IE and left no interrupt, PC becomes 0 and IF does not change (as in mooneye's `ie_push`).
 
 EI sets IME after the next instruction. DI cancels that. EI when IME is already 1 delays nothing. RETI sets IME at once.
 
@@ -44,7 +45,7 @@ The machine requests an interrupt by setting a bit of `R.IF` and calling `STOP-U
 
 ### HALT
 
-HALT with IME 1, or with nothing requested, waits until `R.IE` AND `R.IF` is not 0. With IME 1 the interrupt is taken, one M-cycle later than without HALT. With IME 0 the CPU goes on after the HALT. While waiting, `RUN` jumps to its limit in steps of an M-cycle.
+HALT with IME 1, or with nothing requested, waits until `R.IE` AND `R.IF` is not 0. With IME 1 the interrupt is taken at once, in the same 5 M-cycles as without HALT (the mooneye tests of HALT and of the PPU interrupts on the whole machine need this). With IME 0 the CPU goes on after the HALT. While waiting, `RUN` jumps to its limit in steps of an M-cycle.
 
 When IME is 0 and an interrupt is already requested, the CPU does not halt, and the opcode after HALT is read twice (PC does not move the first time). Right after EI, HALT does not halt either: the interrupt is taken, and it returns to the HALT.
 

@@ -40,9 +40,9 @@ VARIABLE CHECKS VARIABLE FAILURES
  \ HALT (4), then nothing until 40
  FRESH $76 $8000 POKE 40 RUN
  CYCLES @ 40 S" halt cycles" CHECK R.PC @ $8001 S" halt PC" CHECK HALTED @ 1 S" halted" CHECK
- \ A request at 40: one M-cycle to leave HALT, 20 for the interrupt, to 64; NOPs to 100: 9, PC 49
+ \ A request at 40: the interrupt at once (20), to 60; NOPs to 100: 10, PC 4A
  1 REQUEST 100 RUN
- R.PC @ $49 S" halt int PC" CHECK $8FFE PEEK16 $8001 S" halt int return" CHECK HALTED @ 0 S" halt left" CHECK
+ R.PC @ $4A S" halt int PC" CHECK $8FFE PEEK16 $8001 S" halt int return" CHECK HALTED @ 0 S" halt left" CHECK
  \ IME 0: the request ends HALT at 40 without an interrupt; NOPs to 48, PC 8003. IF stays.
  FRESH 0 IME ! $76 $8000 POKE 40 RUN 1 REQUEST 48 RUN
  R.PC @ $8003 S" halt di PC" CHECK R.SP @ $9000 S" halt di SP" CHECK R.IF @ 1 S" halt di IF" CHECK

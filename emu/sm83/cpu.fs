@@ -105,19 +105,23 @@ TABLES
 VARIABLE RUN-LIMIT VARIABLE STOP-AT
 DEFER STOP-HOOK ( -- ) \ the machine's part of STOP
 :NONAME ; IS STOP-HOOK
+DEFER INT-SYNC ( cycle -- ) \ the machine brings its requests up to this cycle, before the CPU chooses the interrupt
+' DROP IS INT-SYNC
 TEXT: PENDING ( -- bits ) R.IE @ R.IF @ AND 31 AND
 : STOP-UPDATE ( -- )
  EI-STATE @ HALT-BUG @ OR HALTED @ OR IF 0 ELSE IME @ IF PENDING IF 0 ELSE RUN-LIMIT @ THEN ELSE RUN-LIMIT @ THEN THEN
  STOP-AT ! ;
 : RUN-LIMIT! ( cycle -- ) RUN-LIMIT ! STOP-UPDATE ;
 CREATE VECTORS 0 , 64 , 72 , 0 , 80 , 0 , 0 , 0 , 88 , 0 , 0 , 0 , 0 , 0 , 0 , 0 , 96 ,
-: TAKE-INT ( -- ) \ 5 M-cycles, one more when it ends HALT
- HALTED @ IF 0 HALTED ! IDLE THEN
+: TAKE-INT ( -- ) \ 5 M-cycles, also when it ends HALT
+ 0 HALTED !
  0 IME ! IDLE IDLE
  R.SP @ 1- 65535 AND DUP R.SP ! R.PC @ 8 RSHIFT SWAP WR
- PENDING \ looked at after the high byte: when that byte went to IE and left no interrupt, PC becomes 0
+ \ After the high byte the CPU chooses and clears its bit of IF; when that byte went to IE and left no interrupt,
+ \ PC becomes 0. A request after that waits.
+ CYCLES @ 4 - INT-SYNC PENDING ?DUP IF DUP NEGATE AND DUP INVERT R.IF @ AND R.IF ! CELLS VECTORS + @ ELSE 0 THEN >R
  R.SP @ 1- 65535 AND DUP R.SP ! R.PC @ 255 AND SWAP WR
- ?DUP IF DUP NEGATE AND DUP INVERT R.IF @ AND R.IF ! CELLS VECTORS + @ ELSE 0 THEN R.PC ! IDLE ;
+ R> R.PC ! IDLE ;
 \ HALT: with IME 0 and an interrupt waiting, the CPU does not halt, and reads the next byte twice. Right after
 \ EI it does not halt either: the interrupt is taken, and it returns to the HALT.
 : HALT-OP ( -- )

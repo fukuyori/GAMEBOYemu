@@ -12,7 +12,14 @@
 
 - 段階1（1875）：`emu/sm83/cpu.fs`（SM83 の全部の命令、割り込み、HALT とその不具合、ない命令で止まる）、`emu/sm83/sm83.fs`（語彙 `SM83`）、`emu/6502/bus.fs`（SG-1000M3emu の `4ebbd62` から写した）。説明書は `docs/emu/sm83`。
   - 試験：`emu/sm83/tests/public.py`（SingleStepTests/sm83、`.work/sm83` に落とした）500ファイル 500,000件 違い0。わざと入れた誤り6個は全部見つかった（誤りを入れる台本はリポジトリにない）。`emu/sm83/tests/run.fs` 56件 失敗0。`emu/sm83/tests/testrom.fs`（試験用の小さな機械）で Blargg の `cpu_instrs`（11本とまとめた1本）、`instr_timing`、`mem_timing`、`mem_timing-2`、mooneye の CPU と割り込みの11本が合格。
-  - 決めたこと（データにないもの）：HALT と STOP の M サイクル数、IME が 1 の時の EI の印は、公開データと比べない（データを作ったエミュレーターの都合）。EI は IME が 1 の時は何も遅らせない。HALT から割り込みに入る時は 1 M サイクル多い。STOP の働きは段階2で機種が `STOP-HOOK` に入れる。
+  - 決めたこと（データにないもの）：HALT と STOP の M サイクル数、IME が 1 の時の EI の印は、公開データと比べない（データを作ったエミュレーターの都合）。EI は IME が 1 の時は何も遅らせない。HALT から割り込みに入る時は 1 M サイクル多い（段階2でやめた：下）。STOP の働きは段階2で機種が `STOP-HOOK` に入れる。
   - 段階2に残すもの：Blargg の `halt_bug` と mooneye の HALT・DI の4本（PPU の割り込みを待つ）、mooneye の命令の時間の試験（OAM DMA を使う）。
   - 速さは測っていない（段階6で3台）。ただし `cpu_instrs` の 55 秒分が M5 で約 1.9 秒で終わる。
   - codex のレビュー（`.work/1875/review/`）：指摘なし。
+- 段階2（1876）：`emu/gb/gb.fs`（語彙 `GB`：メモリー、タイマー、シリアル、ジョイパッド、OAM DMA、I/O レジスター、`RUN-TO`・`FRAME`、`GB-POWER-ON`）、`emu/gb/ppu.fs`（PPU）、`emu/gb/cartridge.fs`（マッパーなしと MBC1 だけ。残りは段階4）。説明書は `docs/emu/gb`。
+  - 試験：`emu/gb/tests/suite.py`（`testrom.fs` で動かし、画面は `screens.py` で比べる）。Blargg の `cpu_instrs`、`instr_timing`、`mem_timing`、`mem_timing-2`、`halt_bug`、dmg-acid2、mooneye の `acceptance` の DMG 向け66本のうち65本、`emulator-only` の MBC1 12本と MBC2 `bits_unused` が合格。通らないのは段階3・4のもの（`dmg_sound`、MBC2、MBC5、MBC1 のマルチカート、`oam_dma/sources-GS`）と、作らないと決めた `oam_bug`。Mealybug は記録だけで 24枚中1枚。
+  - 参照モデル：`emu/gb/tests/gb_model.py`（1 T 状態ずつ計算する。CPU は使う命令だけ）と `test_model.py`（SingleStepTests と比べて 239命令 239,000件 違い0）、`compare_gb.py`（でたらめなプログラムで比べる。`replay.fs` が Forth の側）。種1〜5 で 40本×20フレーム、4000フレーム 違い0。わざと入れた誤り15個は全部見つかる（誤りを入れる台本はリポジトリにない、`.work/1876/faults.py`）。初めは DMA の終わりの時刻と OAM の書き込みの隙間の2個を見逃したので、DMA の終わりごろに HRAM から OAM を読む動きと、モード2 の始めに OAM に書く動きを足した。Forth が止まらない時は5分で打ち切って違いとする。
+  - 比べて見つかって直したもの：割り込みを選ぶ時に要求を進めていなかった（`INT-SYNC` を cpu.fs に足した）、IF のビットを消す時刻、DMA のやり直しの間のバス、PPU より先に DMA を進めていた、DMA の間の写し RAM とカートリッジへの書き込み、シリアルの途中で SB に書いた時の終わりの値、DIV に書いた時のシリアルのクロック。
+  - 決めたこと（文書にないもの、DMG で通る試験から）：HALT から割り込みに入るのも 5 M サイクル（段階1の +1 をやめた）。LY はドット452 で変わる、VRAM の読み出しはドット76 から、OAM の書き込みはドット76〜80 で通る、読み出しにはモード3の終わりが3ドット早く見える。SYS は $ABCC、PPU は153行のドット400 から。点 x はドット 94 + x に出ていく（mealybug に合わせた）。割り込みは PC の上位を積む M サイクルで選び、IF のビットもその時に消す。詳しくは `docs/emu/gb` の「ここで決めたこと」。
+  - codex のレビュー（`.work/1876/review/`）：「DMA の間は FF00〜FF7F のレジスターも使えないはず」は採らなかった（mooneye の `oam_dma_restart` は DMG で通り、DMA の間に $FF46 に書いてやり直しが効く）。モデルも同じ考えなので比べても見つからない、という指摘はそのとおりで、説明書に根拠を書いた。
+  - 速さは測っていない（段階6で3台）。

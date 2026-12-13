@@ -1,0 +1,122 @@
+# Game Boy (DMG, a machine written in Forth)
+
+The Game Boy of 1989 (DMG): memory, timer, serial port, joypad, OAM DMA, interrupts and the PPU, around the SM83 CPU of [`emu/sm83`](../sm83/README.md). It is written in Forth only, for [FORTH/Sigma](https://github.com/fukuyori/ForthSigma). [Japanese](README.ja.md)
+
+Stage 2 of [the plan](../../PLAN.md). Sound (stage 3) and the mappers other than MBC1 (stage 4) come later; the window, keys and sound of play come in stage 5.
+
+## Use
+
+Load it from the repository root. The words go into the vocabulary `GB`.
+
+```forth
+INCLUDE emu/gb/gb.fs
+INCLUDE emu/gb/cartridge.fs
+ALSO SM83 ALSO GB
+S" game.gb" LOAD-GAME GB-POWER-ON
+FRAME FRAME                    \ two frames
+PIXELS 160 * 80 + C@ .         \ the shade (0 white .. 3 black) of pixel 80 of line 1
+```
+
+| File | What it has |
+|---|---|
+| `emu/gb/gb.fs` | The machine: memory, timer, serial, joypad, OAM DMA, the I/O registers, the loop, the state after the boot ROM |
+| `emu/gb/ppu.fs` | The PPU: modes, LY and LYC, the STAT line, the OAM scan, the length of mode 3, VRAM and OAM locks, the picture |
+| `emu/gb/cartridge.fs` | `LOAD-GAME`: a `.gb` file without a mapper or with MBC1 (stage 4 adds the rest) |
+
+| Word | What it does |
+|---|---|
+| `LOAD-GAME ( c-addr u -- )` | Reads a `.gb` file and chooses its mapper from the header |
+| `GB-POWER-ON` | The state that the DMG boot ROM leaves at PC $0100 (below) |
+| `FRAME` | Runs to the start of the next V-blank, or 70224 T-states when the LCD is off. It stops between instructions |
+| `RUN-TO ( cycle -- )` | Runs until `CYCLES` reaches the cycle |
+| `PIXELS` | 160 × 144 bytes, shades 0 to 3 after the palettes |
+| `KEYS! ( keys -- )` | The keys held: bits 0-7 right, left, up, down, A, B, select, start |
+| `SERIAL-SENT` | Deferred, called with each byte that a transfer starts to send (for the tests) |
+| `FRAME-DONE` `BLANK-FRAME` | Set when V-blank starts; the frame after the LCD is turned on is not shown on a real DMG |
+
+## Time
+
+`CYCLES` counts T-states (4,194,304 a second); a dot of the PPU is a T-state. An access of the CPU happens at the first T-state of its M-cycle (`IO-CYCLE`).
+
+Nothing runs in the background. VRAM, OAM and page FF are I/O pages: before each access there, `EVENTS-TO` brings the timer, the serial port, the PPU and DMA up to that T-state. Between accesses only the times of the next events are known (`NEXT-EVENT`: an overflow of TIMA or its reload, the end of a serial byte, the end of DMA, the next boundary of the PPU). `RUN-TO` and `FRAME` let the CPU run to the next event, bring everything up to it, and go on, so that an interrupt is seen between the instructions where the hardware would see it. A write that brings an event nearer (TAC, a serial start, LCD on, and the like) lowers the limit at once. When the CPU takes an interrupt, `INT-SYNC` brings the requests up to the M-cycle in which it chooses the interrupt.
+
+## Memory
+
+| Addresses | Reads | Writes |
+|---|---|---|
+| 0000-7FFF | ROM (banks of the mapper) | the mapper |
+| 8000-9FFF | VRAM; $FF when the PPU holds it | lost when the PPU holds it |
+| A000-BFFF | RAM of the cartridge; $FF when there is none or it is off | the same |
+| C000-DFFF, E000-FDFF | WRAM, and its echo | |
+| FE00-FE9F | OAM; $FF when the PPU or DMA holds it | lost then |
+| FEA0-FEFF | 0, or $FF when the PPU holds OAM | lost |
+| FF00-FF7F | the registers; unused bits read 1, unused registers $FF | |
+| FF80-FFFE | HRAM | |
+| FFFF | IE (all 8 bits) | |
+
+## Timer
+
+SYS is the 16-bit counter whose high byte is DIV; a write to DIV makes it 0. The signal of the timer is TAC bit 2 AND one bit of SYS (TAC 0: bit 9, 1: bit 3, 2: bit 5, 3: bit 7); TIMA goes up each time the signal falls, which also happens on a write to DIV or TAC (mooneye's `rapid_toggle`). After an overflow TIMA reads 0 for an M-cycle; then it is loaded with TMA and interrupt 2 is requested. A write to TIMA during that M-cycle cancels the reload; during the M-cycle of the reload a write to TIMA is lost and a write to TMA goes to TIMA too. The timer is counted, not stepped: TIMA is worked out from SYS when it is read or changed.
+
+## Serial port
+
+Only the internal clock is made, and nothing is connected. The clock is bit 8 of SYS (one bit each 512 T-states): at each of its falling edges SB shifts left and a 1 comes in; the 8th edge after SC gets $81 ends the byte (SC bit 7 becomes 0, interrupt 3). A write to DIV can make an edge, as for the timer. The edges are counted from the reset of SYS, not from the write to SC (mooneye's `boot_sclk_align`).
+
+## Joypad
+
+P1 bits 4 and 5 choose the directions and the buttons; a held key reads 0. Interrupt 4 is requested when a line goes low, by `KEYS!` or by a write to P1. STOP resets DIV and stops the CPU until a key is held.
+
+## OAM DMA
+
+A write to $FF46 at T starts DMA at T+8; byte i is copied at T+8+4i, from page XX of the source (pages E0-FF read WRAM). For 640 T-states from then DMA holds OAM and the bus of its source: the VRAM bus (source 80-9F) or the outside one (everything else but HRAM and the registers). The CPU reads $FF from OAM and the byte that DMA is moving from that bus; its writes there are lost; the other bus, HRAM and the registers are free (Pan Docs says only HRAM; mooneye's `oam_dma_restart`, verified on a DMG, writes $FF46 during DMA and the restart takes effect). A DMA started while one is running lets the old one go on until T+4 (and it is the one on the bus until T+8); then the buses stay held. A line whose OAM scan ends while DMA holds OAM has no objects. During DMA the page tables are swapped for I/O pages and the old ones kept, so that each access can be checked.
+
+## PPU
+
+A line is 456 dots and a frame 154 lines (70224 T-states). The PPU works from boundary to boundary of a line:
+
+| Dot | Lines 0-143 |
+|---|---|
+| 0 | mode 2 (mode 0 on the first line after the LCD is turned on: it has no OAM scan); LY=LYC is compared |
+| 76 | VRAM can no longer be read; OAM can be written again until 80 |
+| 80 | the OAM scan (the first 10 objects on the line), mode 3 |
+| 80 + length | mode 0; the line is drawn |
+| 452 | LY shows the next line, LY=LYC is false until it starts; OAM can no longer be read (before lines 1-143) |
+
+Line 144 starts V-blank (mode 1, interrupt 0); its dots 0-3 also count as mode 2 for the STAT line (mooneye's `vblank_stat_intr`). On line 153 LY reads 0 from dot 4.
+
+The length of mode 3 is 172 dots, + SCX mod 8, + 6 when the window is on the line (− 1 when WX is 0 and SCX mod 8 is not), + for each object 6, and the wait for the background tile that holds its leftmost pixel: 5 minus its place in that tile, once a tile (objects at X 0-7 are in the tile before the screen, so the first one at X 0 costs 11).
+
+A read sees mode 3 end 3 dots before the STAT line does (mooneye's `intr_2_mode0_timing_sprites` and `hblank_ly_scx_timing` together need this). The PPU holds VRAM for writes in mode 3, for reads also from dot 76; OAM for writes in modes 2 and 3 but not from dot 76 to 80, for reads also from dot 452 of the line before.
+
+The STAT line is the OR of the sources that STAT enables (mode 0, 1, 2, LY=LYC); an interrupt is requested on each rising edge. A write to STAT on the DMG is first a write of $FF for an M-cycle: when the line was low it requests an interrupt, except in mode 3 without LY=LYC. While the LCD is off, LY=LYC keeps its value (a write to LYC does not change it) and the modes do not count; turning the LCD on compares again.
+
+Turning the LCD on starts line 0 at that T-state, without OAM scan. Turning it off makes LY 0 and the mode 0.
+
+Pictures: the PPU draws a line at the end of its mode 3. Pixel x leaves the PPU at dot 94 + x + SCX mod 8, + 6 when it is in the window, + the penalties of the objects at or left of it; a write to LCDC, SCY, SCX, BGP, OBP0, OBP1, WY or WX during mode 3 first draws the pixels that left before it. Objects are chosen at the OAM scan; their bytes, the tiles and the registers are read when the pixels are drawn.
+
+## After the boot ROM
+
+`GB-POWER-ON`: the registers of `POWER-ON` of the CPU, IF $01, IE 0, LCDC $91, STAT 0 (reads $85), BGP $FC, OBP0 and OBP1 $FF, SCY SCX WY WX LYC 0, the sound registers as the boot ROM leaves them, DMA $FF, SYS $ABCC (DIV $AB), and the PPU at dot 400 of line 153 (LY 0, mode 1). The phase of SYS and of the PPU comes from mooneye's `boot_div` and `boot_hwio` and the PPU tests.
+
+## Decided here
+
+The documents do not say these; each is set by tests that pass on a DMG:
+
+- The PPU's line timing: LY changes at dot 452, the VRAM read lock at 76, the OAM write gap at 76-80, reads seeing mode 3 end 3 dots early: from mooneye's `lcdon_timing`, `lcdon_write_timing`, `intr_2_*`, `hblank_ly_scx_timing`.
+- Interrupts out of HALT take 5 M-cycles, as without HALT (mooneye's HALT tests and `intr_1_2_timing` on the whole machine).
+- The interrupt is chosen, and its bit of IF cleared, at the M-cycle in which the high byte of PC is pushed.
+- Pixel x leaves at dot 94 + x: set to the mealybug tests, which are only recorded.
+- SYS starts at $ABCC and the PPU at dot 400 of line 153.
+- During OAM DMA the CPU on the bus of the source reads the byte that DMA moves; a byte for the DMA that a restart stops comes from the old source.
+
+## Tests
+
+From the repository root (the test ROMs are those of [c-sp/game-boy-test-roms](https://github.com/c-sp/game-boy-test-roms) v7.0, not in this repository):
+
+- `python3 emu/gb/tests/suite.py sigma FOLDER [blargg mooneye acid mealybug]`: runs the ROMs that apply to a DMG with `emu/gb/tests/testrom.fs`, and compares pictures with `emu/gb/tests/screens.py`.
+  - Pass: Blargg `cpu_instrs`, `instr_timing`, `mem_timing`, `mem_timing-2`, `halt_bug`; dmg-acid2; mooneye: 65 of the 66 DMG tests of `acceptance` (timer, interrupts, HALT, EI and DI, the timing of the instructions, OAM DMA, PPU, serial, the boot state, the bits of the registers; all but `oam_dma/sources-GS`), and in `emulator-only` the 12 of MBC1 but the multicart, and MBC2 `bits_unused`.
+  - Not yet: Blargg `dmg_sound` (stage 3), mooneye MBC2, MBC5, the MBC1 multicart and `oam_dma/sources-GS` (MBC5 with RAM) (stage 4). Blargg `oam_bug`: the OAM bug is not made (decided in the plan).
+  - Mealybug Tearoom (recorded only): 1 of 24 pictures is the same (`m2_win_en_toggle`); the rest differ in a few columns where registers change in mode 3 (the BGP glitch pixel, the fetcher's exact times).
+- `python3 emu/gb/tests/compare_gb.py sigma [programs] [seed] [frames]`: makes programs at random and runs them in the machine and in `emu/gb/tests/gb_model.py`, a plain model written apart from it that works one T-state at a time. After every frame it compares every value read from VRAM, OAM and page FF, the picture and the state; at the end the memory. Seeds 1-5, 40 programs of 20 frames each: 4000 frames, all the same.
+- `python3 emu/gb/tests/test_model.py FOLDER`: checks the instructions of the model's CPU against SingleStepTests/sm83: 239 opcodes, 239,000 cases, all the same.
+- Faults planted one at a time in a copy (the LY change, an object penalty, the TAC glitch, the length of DMA, the STAT write quirk, the pixel times, the OAM write gap, the window line, the bits of serial, the early end of mode 3 for reads, the HALT bug, DMA conflicts, object priority, the TIMA reload, the mode 2 STAT source): each makes `compare_gb.py` fail.
