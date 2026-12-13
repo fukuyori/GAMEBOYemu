@@ -43,9 +43,10 @@
     - 2047 実際のゲーム：`roms/` の11本（12本ではない）を `try.fs` で3000フレーム。止まる・落ちるものなし、画面も正しい（サブエージェント。絵は作業場所の `games/`）。Bomberman の最後の白は画面の切り替えの途中。
     - 2048 ほかの公開試験：`emu/gb/tests/more.py sigma FOLDER [組...]`（サブエージェント、記録だけ、12秒）。609本中460本。SameSuite 3/3、scribbltests 5/5、turtle 2/2、gbmicrotest 374/482、wilbertpol 71/95、AGE 2/14、mooneye の madness 2/4、little-things 1/2、strikethrough 0/1、bully 0/1。通らないものはほとんどが STAT 割り込みの時刻（SCX によるモード0、モード2、0・144・153行の LYC）、ブート ROM の直後の状態（`poweron_*`）、モード3の間のレジスターへの書き込み。wilbertpol・gbmicrotest・tellinglys は `testrom.fs` でできないので、`more.py` の中の小さな Forth を一時フォルダーに書いて使う。
     - 2049 README・LICENSE：一番上の `README.md`・`README.ja.md`、`LICENSE`（MIT、SG-1000M3emu と同じ）。説明書 `docs/emu/gb` に「Speed／速さ」と `more.py` の結果を足した。
+    - 2050 codex のレビュー（`.work/1880/review/`）：「`more.py` の正規表現が `.B` の書き方（1バイトごとに空白）と合わず、wilbertpol と gbmicrotest は判定されていない」は採らなかった。6バイトの17文字の後の空白は `hram` の前の空白に当たるので合っている。実際に wilbertpol の試験が pass と出る。`speed.fs` には指摘なし。
+    - 2051 i7 と Ryzen の速さ（リモートの Claude、ゲームは利用者の指示で Dropbox の `.agent/gameboy-roms/` で渡した。後で消すかは利用者が決める）：Marble Madness・R-Type の1フレームは Ryzen 7 7700（Windows 11）16.91・8.01 ms、i7-8700K（Ubuntu）29.6・12.2〜12.7 ms。Marble Madness は i7 で実機の約半分の速さ。
+    - 2083 音の計算を速くする：Marble Madness が重かったのは、波形のチャンネルを周期2 T（65 kHz）で鳴らし続けていて、1段ずつで1フレーム35,000段だったため（画面と CPU ではない。i7 と M5 で比は同じ）。`apu.fs` に、位置ごとのレベルの和の表 `LV` と、次の標本までをまとめて進める `CH-LEAP` を足した（パルス8・波形32の位置。表は APU への書き込みとフレームシーケンサーの段で作り直す。`HEARD` が真の時だけ、試験用の `LEAP?`）。`LEAP?` を切って比べ、4本のゲームの1500フレームの標本が同じ。`replay.fs` は `HEARD` を真にして、`compare_gb.py` がまとめて進める道を通る。全部の試験は前と同じ（run-play 128、CPU 56、suite 106/130、gambatte 139、more 460/609、compare 種1-5 違い0、Blargg の音12本）。M5 で Marble Madness 12.09 → 5.09 ms、ほかは変わらない。i7 と Ryzen では測り直していない。
   - 決まっていないこと（利用者に聞いている）：通らない149本を記録だけにするか（おすすめ。ゲームと mooneye の acceptance には表れていない）、直すか（参照モデルも合わせて数時間、別のタスク）。
   - 残り：
-    - 2050 codex のレビュー（段階6で足したもの）。
-    - 2051 i7 と Ryzen の速さ：利用者がそれぞれの Claude に頼む。`git pull` の後に `sigma emu/gb/bench/speed.fs "roms/Marble Madness (USA, Europe).zip"` と R-Type。ゲームは向こうの `roms/` にも要る。スクリプトはまだプッシュしていない。
     - 2052 利用者が窓で実際のゲームを確かめる（画面・音・キー・ゲームパッド）、commit・push、`tque done` 2052 と 1880（完了の印が他のセッションに戻されていないか `tque show` で確かめる）。
   - 作業ツリーにあるもの（未コミット）：`emu/gb/bench/speed.fs`、`emu/gb/tests/more.py`、`README.md`、`README.ja.md`、`LICENSE`、`docs/emu/gb/README*.md`、`docs/HANDOFF.md`。

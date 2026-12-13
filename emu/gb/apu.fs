@@ -77,10 +77,39 @@ VARIABLE HEARD \ for tests: a channel sent to an output had a digital output abo
 : HEAR ( n end -- ) \ from AT to end
  HEARD @ IF 2DROP EXIT THEN OVER AT @ > 0= IF DROP EXIT THEN
  $FF25 NR@ OVER RSHIFT $11 AND IF DIGITAL IF TRUE HEARD ! THEN ELSE DROP THEN ;
+\ Many steps at once: a pulse channel goes round 8 positions, the wave channel 32, and between two writes to the
+\ APU and two ticks of the frame sequencer its level at each position stays the same. LV keeps, for channels 0-2,
+\ the sums of the levels at positions 0 to k-1 (k = 0 to the round); made again when LV-OK is false. (A high wave,
+\ such as the 65 kHz one that Marble Madness keeps playing, takes 35000 steps a frame one at a time.)
+CREATE LV 3 33 * CELLS ALLOT CREATE LV-OK 3 CELLS ALLOT
+VARIABLE LEAP? TRUE LEAP? ! \ for tests: false steps one at a time
+: LV-DIRTY ( -- ) LV-OK 3 CELLS ERASE ;
+: ROUND ( n -- positions ) 2 = IF 32 ELSE 8 THEN ;
+: LV-TABLE ( n -- addr ) 33 * CELLS LV + ;
+: LEVEL-AT ( n k -- level ) \ the level the channel has after a step to position k
+ OVER 2 = IF NIP DUP 2/ WAVE-RAM + C@ SWAP 1 AND IF 15 AND ELSE 4 RSHIFT THEN
+  SAMPLE-BUF @ SWAP SAMPLE-BUF ! 2 LEVEL SWAP SAMPLE-BUF ! EXIT THEN
+ OVER 5 * $FF11 + NR@ 6 RSHIFT DUTIES + C@ SWAP 7 SWAP - RSHIFT 1 AND { n bit }
+ n DUTY-BIT @ bit n DUTY-BIT ! n LEVEL SWAP n DUTY-BIT ! ;
+: LV-MAKE ( n -- ) { n } n LV-TABLE { t } 0 t ! n ROUND 0 DO t I CELLS + @ n I LEVEL-AT + t I 1+ CELLS + ! LOOP
+ TRUE n CELLS LV-OK + ! ;
+: LV-SUM ( n from count -- sum ) \ the levels at the positions from, from+1, ... (count of them, round and round)
+ ROT DUP CELLS LV-OK + @ 0= IF DUP LV-MAKE THEN DUP ROUND SWAP LV-TABLE { from count r t }
+ count r /MOD t r CELLS + @ * SWAP ( sum rest ) from + DUP r > IF
+  r - CELLS t + @ t r CELLS + @ + ELSE CELLS t + @ THEN t from CELLS + @ - + ;
+: CH-LEAP ( area n b -- area ) \ the steps up to b but the last, at once; n is channel 0-2, right after a step
+ { n b } b n CH-NEXT @ - n PERIOD / { m } \ m + 1 steps are due; m of them here
+ n n CH-POS @ m LV-SUM n PERIOD * + \ the levels at the positions it leaves
+ m n PERIOD * n CH-NEXT +! n CH-NEXT @ n PERIOD - n AT ! \ AT at the last step of these, CH-NEXT at the next
+ n CH-POS @ m + n ROUND 1- AND n CH-POS !
+ n 2 = IF n AT @ LAST-READ ! 2 CH-POS @ DUP 2/ WAVE-RAM + C@ SWAP 1 AND IF 15 AND ELSE 4 RSHIFT THEN SAMPLE-BUF !
+ ELSE n CH-POS @ n 5 * $FF11 + NR@ 6 RSHIFT DUTIES + C@ SWAP 7 SWAP - RSHIFT 1 AND n DUTY-BIT !
+ THEN ;
 : CH-TO ( n b -- area ) \ the channel's area from AT to b; its steps up to b are done
  { n b } 0
  n CH-ON @ IF BEGIN n CH-NEXT @ b > 0= WHILE
-  n n CH-NEXT @ HEAR n LEVEL n CH-NEXT @ n AT @ - * + n CH-NEXT @ n AT ! n STEP REPEAT THEN
+  n n CH-NEXT @ HEAR n LEVEL n CH-NEXT @ n AT @ - * + n CH-NEXT @ n AT ! n STEP
+  n 3 < HEARD @ AND LEAP? @ AND IF b n CH-NEXT @ - n PERIOD 2* > IF n b CH-LEAP THEN THEN REPEAT THEN
  n b HEAR n LEVEL b n AT @ - * + b n AT ! ;
 
 \ ---- Samples
@@ -135,6 +164,7 @@ VARIABLE CHARGE-L VARIABLE CHARGE-R
   -1 I ENV-TIMER +! I ENV-TIMER @ 0= IF I ENV-PER @ I ENV-TIMER !
    I ENV-UP @ IF I VOL @ 15 < IF 1 I VOL +! THEN ELSE I VOL @ 0> IF -1 I VOL +! THEN THEN THEN THEN LOOP ;
 : FS-TICK ( cycle -- ) \ the tick of this cycle
+ LV-DIRTY
  FS-SKIP @ IF FALSE FS-SKIP ! DROP EXIT THEN
  POWER @ 0= IF DROP EXIT THEN
  FS-STEP @ 1 AND 0= IF LEN-CLOCK THEN
@@ -193,7 +223,7 @@ VARIABLE CORRUPT-AT 2 CORRUPT-AT ! \ a trigger this many T-states before the wav
 : POWER-OFF ( -- ) $FF10 NR 22 ERASE FALSE POWER ! 4 0 DO I CH-OFF FALSE I LEN-EN ! 0 I FREQ ! LOOP ;
 : POWER-UP ( cycle -- ) 4 + SYS 4096 AND 0<> FS-SKIP ! TRUE POWER ! 0 FS-STEP ! 0 0 CH-POS ! 0 1 CH-POS ! 0 0 DUTY-BIT ! 0 1 DUTY-BIT ! 0 SAMPLE-BUF ! ;
 DEFER WAVE-ACCESS ( address cycle -- address' true | false ) \ wave RAM while the wave channel runs; set below
-: APU-WRITE ( byte address cycle -- )
+: APU-WRITE-REG ( byte address cycle -- )
  { v a t } t APU-TO
  a $FF30 $FF40 WITHIN IF 2 CH-ON @ IF a t WAVE-ACCESS IF v SWAP NR C! THEN ELSE v a NR C! THEN EXIT THEN
  a $FF26 = IF v 128 AND IF POWER @ 0= IF t POWER-UP THEN ELSE POWER @ IF POWER-OFF THEN THEN EXIT THEN
@@ -215,6 +245,8 @@ DEFER WAVE-ACCESS ( address cycle -- address' true | false ) \ wave RAM while th
   $FF14 OF DROP v 0 t NRX4-WRITE ENDOF $FF19 OF DROP v 1 t NRX4-WRITE ENDOF
   $FF1E OF DROP v 2 t NRX4-WRITE ENDOF $FF23 OF DROP v 3 t NRX4-WRITE ENDOF
   NIP ENDCASE ;
+
+: APU-WRITE ( byte address cycle -- ) APU-WRITE-REG LV-DIRTY ;
 
 \ ---- Reads
 : APU-READ ( address cycle -- byte )
@@ -241,5 +273,5 @@ CREATE WAVE-BOOT $84 C, $40 C, $43 C, $AA C, $2D C, $78 C, $92 C, $3C C, $60 C, 
  $7C1 0 FREQ ! TRUE 0 CH-ON ! 2 0 CH-POS ! 24 0 CH-NEXT ! 3 0 ENV-PER ! 8 0 ENV-TIMER ! \ from gambatte's ch1_init_pos
  0 APU-T ! 1 FS-STEP ! FALSE FS-SKIP ! 0 SYS 8191 AND 8192 SWAP - FS-AT !
  \ step 1 next: from gambatte's ch2_init_env_counter_timing (the boot ROM's last tick was step 0)
- 0 SAMPLE-N ! 1 START-OF SAMPLE-END ! 0 SUM-L ! 0 SUM-R ! 0 SAMPLE# ! 0 CHARGE-L ! 0 CHARGE-R ! ;
+ LV-DIRTY 0 SAMPLE-N ! 1 START-OF SAMPLE-END ! 0 SUM-L ! 0 SUM-R ! 0 SAMPLE# ! 0 CHARGE-L ! 0 CHARGE-R ! ;
 : SAMPLES-TAKEN ( -- ) 0 SAMPLE# ! ; \ after the samples of a frame are used

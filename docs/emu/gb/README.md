@@ -134,6 +134,7 @@ The APU follows Pan Docs (Audio, Audio Registers, Audio details) and the gbdev w
 - Power: NR52 bit 7 off clears NR10-NR51 and stops writes to them but the length counters (as on the DMG); on, the next step is 0, the duty positions 0 and the wave's sample 0. Wave RAM is kept.
 - Wave RAM while the wave channel runs: only at the T-state it reads, and then the byte it reads; else reads give $FF and writes are lost. A trigger 2 T-states before it reads rewrites the start of wave RAM (DMG).
 - Output: a DAC turns digital d into 15 - 2d (0 when off), NR51 sends each channel left and right, NR50 multiplies by its volume + 1. Sample n of 48,000 a second is the mean over the T-states of its time, times 64 (at most 30720): no aliasing from fast tones. Then the high-pass filter of Pan Docs with the DMG's factor (0.999958 a T-state, 0.996337 a sample); without a DAC on it gives 0.
+- Many steps at once: a pulse channel goes round 8 positions and the wave channel 32, and between two writes to the APU and two ticks of the frame sequencer its level at each position stays the same. So after one step the sums of the levels over the positions (`LV`) give the steps up to the next sample at once (`CH-LEAP`); the result is the same as one at a time (`LEAP?` off: the samples of 1500 frames of 4 games are the same, and `compare_gb.py` runs with it). A high wave, such as Marble Madness's 65 kHz one, took 35,000 steps a frame.
 
 ## Cartridges
 
@@ -165,7 +166,15 @@ The documents do not say these; each is set by tests that pass on a DMG:
 
 ## Speed
 
-`sigma emu/gb/bench/speed.fs FILE` runs 300 frames, then times 600 (about 10 s of a real machine) without a window but with the sound; a real frame lasts 16.74 ms. On the M5 (FORTH/Sigma 0.15.2), with 11 games: 4.3 to 7.0 ms a frame (Q*bert 4.33, R-Type 5.29, Donkey Kong 5.75, Prince of Persia 7.04), Marble Madness 12.09 ms.
+`sigma emu/gb/bench/speed.fs FILE` runs 300 frames, then times 600 (about 10 s of a real machine) without a window but with the sound; a real frame lasts 16.74 ms. On the M5 (FORTH/Sigma 0.15.2), with 11 games: 4.3 to 6.9 ms a frame (Q*bert 4.28, Marble Madness 5.09, R-Type 5.29, Donkey Kong 5.74, Prince of Persia 6.90).
+
+Before the sound took many steps at once (see Sound), Marble Madness took 12.09 ms on the M5; on the other machines then:
+
+| Machine | Marble Madness | R-Type |
+|---|---|---|
+| Apple M5 (macOS) | 12.09 ms | 5.29 ms |
+| AMD Ryzen 7 7700 (Windows 11) | 16.91 ms | 8.01 ms |
+| Intel Core i7-8700K (Ubuntu 26.04) | 29.6 ms | 12.2-12.7 ms |
 
 ## Tests
 

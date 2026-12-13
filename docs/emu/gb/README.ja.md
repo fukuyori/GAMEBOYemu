@@ -134,6 +134,7 @@ APUはPan Docs（Audio、Audio Registers、Audio details）と、gbdev wikiの�
 - 電源：NR52のビット7を0にするとNR10-NR51が0になり、長さのカウンターのほかは書けなくなる（DMGと同じ）。1にすると次の段は0、デューティーの位置は0、波形の標本は0。波形RAMは残る。
 - 波形チャンネルが動いている時の波形RAM：チャンネルが読むT状態にだけ、その読んでいるバイトに触れる。ほかの時は$FFと読め、書き込みは消える。読む2 T状態前に始めると、波形RAMの頭が書き換わる（DMG）。
 - 出力：DACはデジタルのdを15 - 2dにする（切れている時は0）。NR51で各チャンネルを左右に送り、NR50の音量 + 1を掛ける。1秒48,000個の標本nは、その時間のT状態の平均の64倍（多くて30720）。速い音でも折り返しがない。その後Pan Docsのハイパスフィルター（DMGの係数：1 T状態0.999958、1標本0.996337）。DACが1つも入っていなければ0。
+- まとめて進める：パルスのチャンネルは8つ、波形は32の位置を回る。APU への書き込みとフレームシーケンサーの段の間は、各位置のレベルは変わらない。そこで1段進めた後は、位置ごとのレベルの和（`LV`）で次の標本までの段を一度に進める（`CH-LEAP`）。結果は1段ずつと同じ（`LEAP?` を切って比べ、4本のゲームの1500フレームの標本が同じ。`compare_gb.py` もこれで動かす）。Marble Madness の 65 kHz のような高い波形は、1フレーム35,000段かかっていた。
 
 ## カートリッジ
 
@@ -165,7 +166,15 @@ APUはPan Docs（Audio、Audio Registers、Audio details）と、gbdev wikiの�
 
 ## 速さ
 
-`sigma emu/gb/bench/speed.fs FILE` は300フレーム動かしてから、600フレーム（実機の約10秒）を窓なし・音ありで測ります。実機の1フレームは 16.74 ms。M5（FORTH/Sigma 0.15.2）で11本のゲーム：1フレーム 4.3〜7.0 ms（Q*bert 4.33、R-Type 5.29、Donkey Kong 5.75、Prince of Persia 7.04）、Marble Madness は 12.09 ms。
+`sigma emu/gb/bench/speed.fs FILE` は300フレーム動かしてから、600フレーム（実機の約10秒）を窓なし・音ありで測ります。実機の1フレームは 16.74 ms。M5（FORTH/Sigma 0.15.2）で11本のゲーム：1フレーム 4.3〜6.9 ms（Q*bert 4.28、Marble Madness 5.09、R-Type 5.29、Donkey Kong 5.74、Prince of Persia 6.90）。
+
+音をまとめて進める前（「音」を参照）は、Marble Madness は M5 で 12.09 ms でした。その時のほかの機械：
+
+| 機械 | Marble Madness | R-Type |
+|---|---|---|
+| Apple M5（macOS） | 12.09 ms | 5.29 ms |
+| AMD Ryzen 7 7700（Windows 11） | 16.91 ms | 8.01 ms |
+| Intel Core i7-8700K（Ubuntu 26.04） | 29.6 ms | 12.2〜12.7 ms |
 
 ## 試験
 
