@@ -2,7 +2,7 @@
 
 - 計画：[PLAN.md](PLAN.md)（利用者が作成と登録を指示、2026-12-13）。tque は親 1866、段階1〜6 は 1875〜1880。
 - 進め方は SG-1000M3emu と同じ：報告は日本語、段階ごとに codex の読取り専用レビュー、tque は確かめたらすぐ `tque done`。tque のタスクが終わった時に commit・push する（利用者、2026-12-13）。確認の要る所までは自動で進め、事前に分かる確認は始める前に聞く。
-- 実行体：`/usr/local/bin/sigma`。このリポジトリの一番上から動かす。
+- 実行体：`/usr/local/bin/sigma`（0.15.2、2026-12-13 21:25 に ForthSigma のセッションが入れ直した。署名に `disable-library-validation` が付き、ゲームパッドが使える）。このリポジトリの一番上から動かす。
 - ForthSigma（`/Users/fuk/source/zig/ForthSigma/`）は仕様の確認と参照にだけ読む。中は変えない。部品は SG-1000M3emu（`/Users/fuk/source/forth/SG-1000M3emu`）から写す。
 - 公開の試験 ROM：`roms/game-boy-test-roms-v7.0`（https://github.com/c-sp/game-boy-test-roms の v7.0、利用者が置いた）。手元だけで使う（PLAN の「公開の試験 ROM」）。
 - 速さは段階6で3台で測る：M5（この Mac）は手元、i7 と Ryzen はそれぞれの Claude に頼む（利用者が伝える）。
@@ -37,3 +37,15 @@
   - 試験：`emu/gb/tests/run-play.fs`（台本の時計・キー・窓・ゲームパッド・音の装置、128件 失敗0）。`emu/gb/tests/try.fs`（窓なしで動かして報告、サブエージェント）。
   - 利用者の確認（2026-12-13）：窓・キー・ゲームパッド・音が動いた。初めキーとゲームパッドが効かなかったのは、`/usr/local/bin/sigma` が 0.15.1（macOS のゲームパッドの直し 1e7eb0b より前）だったため。ForthSigma の 0.15.2 の PKG でもゲームパッドは使えなかった：署名の hardened runtime のライブラリ検証が Homebrew の SDL3 を断る。ForthSigma のセッションが `sign-and-notarize-macos.sh` に `disable-library-validation` を足した（公証は未確認）。それまでは `zig build -Doptimize=fast` で作った `zig-out/bin/sigma` を使う。ゲームパッドの番号は標準の配置でないもので、十字はハット、ボタン0〜3、セレクト8、スタート9（今の割り当てで合っていた）。
   - codex のレビュー（`.work/1879/review/`）：「`SOUND-PUT` がスタックを取り違えてメモリーを壊す」は採らなかった（`TUCK` で個数を残しているので正しい。10個のうち3個を受け取る装置で、失った数7、スタックも乱れないことを確かめた）。
+- 段階6（1880、途中）：子タスク 2046〜2052。
+  - 済み：
+    - 2046 速さ：`emu/gb/bench/speed.fs FILE`（300フレームの後、600フレームを窓なし・音ありで測る）。M5 で11本のゲームは1フレーム 4.3〜7.0 ms、Marble Madness だけ 12.09 ms（実機は 16.74 ms）。i7 と Ryzen では実機に届かないおそれがある。
+    - 2047 実際のゲーム：`roms/` の11本（12本ではない）を `try.fs` で3000フレーム。止まる・落ちるものなし、画面も正しい（サブエージェント。絵は作業場所の `games/`）。Bomberman の最後の白は画面の切り替えの途中。
+    - 2048 ほかの公開試験：`emu/gb/tests/more.py sigma FOLDER [組...]`（サブエージェント、記録だけ、12秒）。609本中460本。SameSuite 3/3、scribbltests 5/5、turtle 2/2、gbmicrotest 374/482、wilbertpol 71/95、AGE 2/14、mooneye の madness 2/4、little-things 1/2、strikethrough 0/1、bully 0/1。通らないものはほとんどが STAT 割り込みの時刻（SCX によるモード0、モード2、0・144・153行の LYC）、ブート ROM の直後の状態（`poweron_*`）、モード3の間のレジスターへの書き込み。wilbertpol・gbmicrotest・tellinglys は `testrom.fs` でできないので、`more.py` の中の小さな Forth を一時フォルダーに書いて使う。
+    - 2049 README・LICENSE：一番上の `README.md`・`README.ja.md`、`LICENSE`（MIT、SG-1000M3emu と同じ）。説明書 `docs/emu/gb` に「Speed／速さ」と `more.py` の結果を足した。
+  - 決まっていないこと（利用者に聞いている）：通らない149本を記録だけにするか（おすすめ。ゲームと mooneye の acceptance には表れていない）、直すか（参照モデルも合わせて数時間、別のタスク）。
+  - 残り：
+    - 2050 codex のレビュー（段階6で足したもの）。
+    - 2051 i7 と Ryzen の速さ：利用者がそれぞれの Claude に頼む。`git pull` の後に `sigma emu/gb/bench/speed.fs "roms/Marble Madness (USA, Europe).zip"` と R-Type。ゲームは向こうの `roms/` にも要る。スクリプトはまだプッシュしていない。
+    - 2052 利用者が窓で実際のゲームを確かめる（画面・音・キー・ゲームパッド）、commit・push、`tque done` 2052 と 1880（完了の印が他のセッションに戻されていないか `tque show` で確かめる）。
+  - 作業ツリーにあるもの（未コミット）：`emu/gb/bench/speed.fs`、`emu/gb/tests/more.py`、`README.md`、`README.ja.md`、`LICENSE`、`docs/emu/gb/README*.md`、`docs/HANDOFF.md`。

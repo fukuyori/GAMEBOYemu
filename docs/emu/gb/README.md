@@ -2,7 +2,7 @@
 
 The Game Boy of 1989 (DMG): memory, timer, serial port, joypad, OAM DMA, interrupts, the PPU and the APU (sound), around the SM83 CPU of [`emu/sm83`](../sm83/README.md). It is written in Forth only, for [FORTH/Sigma](https://github.com/fukuyori/ForthSigma). [Japanese](README.ja.md)
 
-Stages 2 to 5 of [the plan](../../PLAN.md).
+Stages 2 to 6 of [the plan](../../PLAN.md).
 
 ## Play
 
@@ -163,6 +163,10 @@ The documents do not say these; each is set by tests that pass on a DMG:
 - Sound, from Blargg's `dmg_sound` and gambatte's sound tests: the wave channel's first read 6 T-states after the period from a trigger, the corruption of wave RAM by a trigger 2 T-states before a read; a pulse channel's first step 8 T-states after its period from a trigger, its output bit taken at each step (so a change of duty shows at the next step; 0 after power on); a write to NRx2 while the channel runs changes the volume as Pan Docs' "zombie mode" says and the envelope's pace and direction at once; when the APU is turned on while DIV bit 4 is 1 (4 T-states after the write) the first tick does nothing and does not clock length; a trigger counts a tick of the next 4 T-states as before it; NR52 still shows channel 1 on in the cycle when the sweep turns it off; the boot state above.
 - During OAM DMA the CPU on the bus of the source reads the byte that DMA moves; a byte for the DMA that a restart stops comes from the old source.
 
+## Speed
+
+`sigma emu/gb/bench/speed.fs FILE` runs 300 frames, then times 600 (about 10 s of a real machine) without a window but with the sound; a real frame lasts 16.74 ms. On the M5 (FORTH/Sigma 0.15.2), with 11 games: 4.3 to 7.0 ms a frame (Q*bert 4.33, R-Type 5.29, Donkey Kong 5.75, Prince of Persia 7.04), Marble Madness 12.09 ms.
+
 ## Tests
 
 From the repository root (the test ROMs are those of [c-sp/game-boy-test-roms](https://github.com/c-sp/game-boy-test-roms) v7.0, not in this repository):
@@ -172,6 +176,7 @@ From the repository root (the test ROMs are those of [c-sp/game-boy-test-roms](h
   - The `mbc` group: `mbc3-tester` (all 256 banks of a 4 MiB MBC30 ROM) and the three tests of `rtc3test` (basic, range, sub-second writes; chosen with keys by `testrom.fs --press FRAME:KEYS`).
   - Not passing: Blargg `oam_bug`: the OAM bug is not made (decided in the plan).
   - Mealybug Tearoom (recorded only): 1 of 24 pictures is the same (`m2_win_en_toggle`); the rest differ in a few columns where registers change in mode 3 (the BGP glitch pixel, the fetcher's exact times).
+- `python3 emu/gb/tests/more.py sigma FOLDER [GROUP...]` (recorded only): the other DMG tests of the collection, 12 s. 460 of 609 pass: SameSuite (the 3 for the DMG), scribbltests and turtle-tests all; gbmicrotest 374 of 482, wilbertpol 71 of 95, AGE 2 of 14. Nearly all that fail are times of the STAT interrupts (mode 0 against SCX, mode 2, LYC on lines 0, 144 and 153), the state just after the boot ROM, and writes to registers in mode 3. Also not passing: `firstwhite` (the first frame after LCD on is not kept white), strikethrough (an OAM DMA glitch), bully (expects random RAM at power on; a real DMG fails it too).
 - `python3 emu/gb/tests/gambatte.py sigma FOLDER/gambatte/sound`: gambatte's tests for the DMG, 15 frames each, judged by their names: sound heard or not in the last frame (`testrom.fs --audio`: a channel sent to an output with a digital output above 0), or the hex number in the top-left tiles (the glyphs are learnt from the screens, not taken from gambatte's source). 139 of 139 pass (3 more give no DMG result).
 - `python3 emu/gb/tests/compare_gb.py sigma [programs] [seed] [frames]`: makes programs at random and runs them in the machine and in `emu/gb/tests/gb_model.py`, a plain model written apart from it that works one T-state at a time. After every frame it compares every value read from VRAM, OAM and page FF, the picture, the state and the samples before the filter (the model's APU, `emu/gb/tests/apu_model.py`, adds up each T-state); at the end the memory. Seeds 1-5, 40 programs of 20 frames each: 4000 frames, all the same.
 - `sigma emu/gb/tests/run-play.fs`: the player with a scripted clock, keyboard, window, gamepads and sound device: the keys and the gamepad, `.gb` `.gbc` `.zip` and `game.sav`, the speed set by the sound or by the clock, a slow computer, a sound device that starts late or not at all, pause and power on again, the end; 128 checks.

@@ -2,7 +2,7 @@
 
 1989年のゲームボーイ（DMG）です。メモリー、タイマー、シリアル、ジョイパッド、OAM DMA、割り込み、PPU、APU（音）を、[`emu/sm83`](../sm83/README.ja.md)のSM83 CPUの周りに作ってあります。[FORTH/Sigma](https://github.com/fukuyori/ForthSigma)のためにForthだけで書いてあります。[English](README.md)
 
-[計画](../../PLAN.md)の段階2から段階5です。
+[計画](../../PLAN.md)の段階2から段階6です。
 
 ## 遊ぶ
 
@@ -163,6 +163,10 @@ APUはPan Docs（Audio、Audio Registers、Audio details）と、gbdev wikiの�
 - 音（Blarggの`dmg_sound`とgambatteの音の試験から）：波形チャンネルの最初の読み出しは、始めてから周期 + 6 T状態。読む2 T状態前に始めると波形RAMが壊れる。パルスの最初の歩みは周期 + 8 T状態で、出力のビットは歩むたびに取る（デューティーを変えると次の歩みから。電源を入れた後は0）。鳴っている時のNRx2への書き込みは、Pan Docsの「ゾンビモード」のとおり音量を変え、エンベロープの間隔と向きもすぐに変える。DIVのビット4が1の時（書き込みの4 T状態後）に電源を入れると、最初の進みは何もせず、長さも数えない。始める時は、次の4 T状態の中の進みを先に済ませる。スイープがチャンネル1を止めたそのサイクルには、NR52はまだ動いていると見せる。上のブートの後の状態。
 - OAM DMAの間、写す元のバスのCPUはDMAが写しているバイトを読む。DMAをやり直した時、止まる方のバイトは古い元から来る。
 
+## 速さ
+
+`sigma emu/gb/bench/speed.fs FILE` は300フレーム動かしてから、600フレーム（実機の約10秒）を窓なし・音ありで測ります。実機の1フレームは 16.74 ms。M5（FORTH/Sigma 0.15.2）で11本のゲーム：1フレーム 4.3〜7.0 ms（Q*bert 4.33、R-Type 5.29、Donkey Kong 5.75、Prince of Persia 7.04）、Marble Madness は 12.09 ms。
+
 ## 試験
 
 リポジトリの一番上から（試験ROMは[c-sp/game-boy-test-roms](https://github.com/c-sp/game-boy-test-roms) v7.0。このリポジトリにはない）：
@@ -172,6 +176,7 @@ APUはPan Docs（Audio、Audio Registers、Audio details）と、gbdev wikiの�
   - `mbc`の組：`mbc3-tester`（4 MiBのMBC30のROMの256バンク全部）と`rtc3test`の3つ（基本、範囲、1秒より短い間の書き込み。`testrom.fs --press フレーム:キー`でキーを押して選ぶ）。
   - 通らない：Blarggの`oam_bug`：OAMの不具合は作らない（計画で決めた）。
   - Mealybug Tearoom（記録だけ）：24枚のうち1枚（`m2_win_en_toggle`）が同じ。残りは、モード3の間にレジスターが変わるところの数列が違う（BGPを書いた時の1点、フェッチャーの細かな時刻）。
+- `python3 emu/gb/tests/more.py sigma FOLDER [組...]`（記録だけ）：試験 ROM 集のほかの DMG 向けの試験、12秒。609本中460本が通る：SameSuite（DMG 向けの3本）、scribbltests、turtle-tests は全部。gbmicrotest は482本中374本、wilbertpol は95本中71本、AGE は14本中2本。通らないものはほとんどが STAT 割り込みの時刻（SCX によるモード0、モード2、0・144・153行の LYC）、ブート ROM の直後の状態、モード3の間のレジスターへの書き込み。ほかに `firstwhite`（LCD を入れた後の最初のフレームを白のままにしない）、strikethrough（OAM DMA の不具合）、bully（電源を入れた時の RAM がでたらめなことを求める。実機の DMG でも通らない）。
 - `python3 emu/gb/tests/gambatte.py sigma FOLDER/gambatte/sound`：gambatteのDMG向けの試験を15フレームずつ動かし、名前で判定する。最後のフレームに音が聞こえるか（`testrom.fs --audio`：出力に送られているチャンネルのデジタルの値が0より大きい）、または左上のタイルの16進の数。数字の形は画面から覚える（gambatteのソースからは取らない）。139本全部が通る（ほかの3本はDMGの答えがない）。
 - `python3 emu/gb/tests/compare_gb.py sigma [programs] [seed] [frames]`：でたらめなプログラムを作り、この機械と`emu/gb/tests/gb_model.py`で動かす。モデルはこれと別に書いた素直なもので、1 T状態ずつ計算する。フレームごとに、VRAM・OAM・FFのページから読んだ値を全部、画面、状態、フィルターの前の音の標本を比べ（モデルのAPU`emu/gb/tests/apu_model.py`はT状態ごとに足す）、最後にメモリーを比べる。種1-5で20フレームのプログラムを40本ずつ、4000フレームが全部同じ。
 - `sigma emu/gb/tests/run-play.fs`：台本の時計・キー・窓・ゲームパッド・音の装置でplay.fsを動かす。キーとゲームパッド、`.gb` `.gbc` `.zip`と`game.sav`、音か時計が決める速さ、遅いコンピューター、遅れて始まる音の装置・始まらない音の装置、一時停止と電源の入れ直し、終わり。128件。
