@@ -2,7 +2,7 @@
 
 1989年のゲームボーイ（DMG）です。メモリー、タイマー、シリアル、ジョイパッド、OAM DMA、割り込み、PPU、APU（音）を、[`emu/sm83`](../sm83/README.ja.md)のSM83 CPUの周りに作ってあります。[FORTH/Sigma](https://github.com/fukuyori/ForthSigma)のためにForthだけで書いてあります。[English](README.md)
 
-[計画](../../PLAN.md)の段階2と段階3です。MBC1のほかのマッパーは段階4、遊ぶための窓、キー、音を出す装置は段階5です。
+[計画](../../PLAN.md)の段階2から段階4です。遊ぶための窓、キー、音を出す装置は段階5です。
 
 ## 使い方
 
@@ -22,11 +22,12 @@ PIXELS 160 * 80 + C@ .         \ 1行目の80番目の点の濃さ（0 白 .. 3 
 | `emu/gb/gb.fs` | 機械：メモリー、タイマー、シリアル、ジョイパッド、OAM DMA、I/Oレジスター、動かす繰り返し、ブートROMの後の状態 |
 | `emu/gb/apu.fs` | APU：4つのチャンネル、フレームシーケンサー、NR52の電源、波形RAM、標本とハイパスフィルター |
 | `emu/gb/ppu.fs` | PPU：モード、LYとLYC、STATの線、OAMの走査、モード3の長さ、VRAMとOAMを使えない時間、画面 |
-| `emu/gb/cartridge.fs` | `LOAD-GAME`：マッパーなし、またはMBC1の`.gb`ファイル（段階4で残りを足す） |
+| `emu/gb/cartridge.fs` | カートリッジ：マッパーなし、MBC1（とMBC1Mのマルチカート）、MBC2、時計のあるMBC3（とMBC30）、MBC5。`LOAD-GAME`と`game.sav` |
 
 | 語 | 働き |
 |---|---|
-| `LOAD-GAME ( c-addr u -- )` | `.gb`ファイルを読み、ヘッダーからマッパーを選ぶ |
+| `LOAD-GAME ( c-addr u -- )` | `.gb`、DMGでも動く`.gbc`、それを1つ入れた`.zip`と、その`game.sav`を読み、ヘッダーからマッパーを選ぶ。誤りの時は前のゲームが残る |
+| `SAVE-STORE` `SAVE-LAST` | RAMが変わっていたら`game.sav`に書く。終わりの時は時計のためにも書く |
 | `GB-POWER-ON` | DMGのブートROMがPC $0100で残す状態（下に書く） |
 | `FRAME` | 次のVブランクの始まりまで動かす。LCDが切れている時は70224 T状態。命令と命令の間で止まる |
 | `RUN-TO ( cycle -- )` | `CYCLES`がその時刻になるまで動かす |
@@ -108,6 +109,18 @@ APUはPan Docs（Audio、Audio Registers、Audio details）と、gbdev wikiの�
 - 波形チャンネルが動いている時の波形RAM：チャンネルが読むT状態にだけ、その読んでいるバイトに触れる。ほかの時は$FFと読め、書き込みは消える。読む2 T状態前に始めると、波形RAMの頭が書き換わる（DMG）。
 - 出力：DACはデジタルのdを15 - 2dにする（切れている時は0）。NR51で各チャンネルを左右に送り、NR50の音量 + 1を掛ける。1秒48,000個の標本nは、その時間のT状態の平均の64倍（多くて30720）。速い音でも折り返しがない。その後Pan Docsのハイパスフィルター（DMGの係数：1 T状態0.999958、1標本0.996337）。DACが1つも入っていなければ0。
 
+## カートリッジ
+
+`$0147`でマッパーを選びます（Pan Docsの「Memory Bank Controllers」）：`$00 $08 $09`なし、`$01-$03` MBC1、`$05 $06` MBC2、`$0F-$13` MBC3、`$19-$1E` MBC5。`$0149`がRAM（MBC2は自分の512個の4ビット）。
+
+- MBC1：ROMのバンクは5 + 2ビット、下の5ビットの0は1にする、上の2ビットをバンク0とRAMにも使うモード。1 MiBのROMで、バンク$10、$20、$30に任天堂のロゴがあればマルチカート（MBC1M）：上のビットはROMのビット4-5になり、下のレジスターのビット4はバンクに使わない。
+- MBC2：バンクとRAMの有効は0000-3FFFを分け合い、アドレスのビット8で分ける。RAMはA000-BFFFに繰り返し、上の4ビットは1と読める。
+- MBC3：ROMのバンクは7ビット（2 MiBを超えるROMでは8ビット：MBC30）。A000にはRAMのバンクか、時計のレジスター（8-C：秒、分、時、日の下位、日の上位と止める印と桁あふれ）。6000-7FFFに0、1と書くと、読むための時計の値を写す。
+- 時計は機械のT状態で数えます（1秒4,194,304）。だからゲームと同じ速さで進み、試験で速く回しても合います。保存してから開くまでの時間は実際の時計から足します（計画の決めたこと13）。レジスターはそのビットだけを持ち（秒と分6、時5、日の上位はビット0、6、7）、範囲の外に置いた数はビットの上まで数えて、桁上げなしで0に戻ります。秒を書くと、その1秒を始め直します。止める印で止まり、日が511を超えると桁あふれの印が立ちます（書くまで残る）。
+- MBC5：ROMのバンクは9ビット（0も使える）、RAMのバンクは4ビット、RAMは$0Aの時だけ有効。
+
+ファイル：`.gb`、`$0143`が`$C0`でない`.gbc`（DMGとして動く）、それを1つだけ入れた`.zip`（大文字小文字は問わない。macOSの`._`ファイルは数えない）。8 MiBまで。ディスクには展開しません。電池のあるゲーム（`$0147`が`$03 $06 $09 $0F $10 $13 $1B $1E`）は、RAMをゲームの隣の`game.sav`に残します：RAMのバイト、時計のあるMBC3ではその後に普及した形の48バイト（秒、分、時、日の下位、日の上位、写した同じもの、それぞれ4バイト、その後に保存した時刻を1970年からの秒で8バイト。リトルエンディアン）。大きさの違う保存ファイルは使わず、ゲームも読みません。書く時は`game.sav.new`を通すので、新しいファイルがディスクに書けるまで古いファイルは壊れません。
+
 ## ブートROMの後
 
 `GB-POWER-ON`：CPUの`POWER-ON`のレジスター、IF $01、IE 0、LCDC $91、STAT 0（$85と読める）、BGP $FC、OBP0とOBP1 $FF、SCY SCX WY WX LYC 0、音のレジスターはブートROMが残す値（チャンネル1はブートの音の周期$7C1のまま動いていて、位置2、次の歩みは時刻24、音量0。フレームシーケンサーの次の段は1。波形RAMはgbdev wikiにあるDMGの1台の値）、DMA $FF、SYS $ABCC（DIV $AB）、PPUは153行のドット400（LY 0、モード1）。SYSとPPUのずれはmooneyeの`boot_div`、`boot_hwio`とPPUの試験から決めました。
@@ -129,8 +142,9 @@ APUはPan Docs（Audio、Audio Registers、Audio details）と、gbdev wikiの�
 リポジトリの一番上から（試験ROMは[c-sp/game-boy-test-roms](https://github.com/c-sp/game-boy-test-roms) v7.0。このリポジトリにはない）：
 
 - `python3 emu/gb/tests/suite.py sigma FOLDER [blargg mooneye acid mealybug]`：DMGに当てはまるROMを`emu/gb/tests/testrom.fs`で動かし、画面は`emu/gb/tests/screens.py`で比べる。
-  - 通る：Blarggの`cpu_instrs`、`instr_timing`、`mem_timing`、`mem_timing-2`、`halt_bug`、`dmg_sound`（12本全部）。dmg-acid2。mooneye：`acceptance`のDMG向けの66本のうち65本（タイマー、割り込み、HALT、EIとDI、命令の時間、OAM DMA、PPU、シリアル、ブートの後の状態、レジスターのビット。`oam_dma/sources-GS`のほか全部）と、`emulator-only`のMBC1の12本（マルチカートのほか）とMBC2の`bits_unused`。
-  - まだ通らない：mooneyeのMBC2、MBC5、MBC1のマルチカート、`oam_dma/sources-GS`（RAMのあるMBC5）（段階4）。Blarggの`oam_bug`：OAMの不具合は作らない（計画で決めた）。
+  - 通る：Blarggの`cpu_instrs`、`instr_timing`、`mem_timing`、`mem_timing-2`、`halt_bug`、`dmg_sound`（12本全部）。dmg-acid2。mooneye：`acceptance`のDMG向けの66本全部（タイマー、割り込み、HALT、EIとDI、命令の時間、OAM DMA、PPU、シリアル、ブートの後の状態、レジスターのビット）と、`emulator-only`のMBC1（マルチカートを入れて13本）、MBC2（7本）、MBC5（8本）全部。全部で130本中106本。
+  - `mbc`の組：`mbc3-tester`（4 MiBのMBC30のROMの256バンク全部）と`rtc3test`の3つ（基本、範囲、1秒より短い間の書き込み。`testrom.fs --press フレーム:キー`でキーを押して選ぶ）。
+  - 通らない：Blarggの`oam_bug`：OAMの不具合は作らない（計画で決めた）。
   - Mealybug Tearoom（記録だけ）：24枚のうち1枚（`m2_win_en_toggle`）が同じ。残りは、モード3の間にレジスターが変わるところの数列が違う（BGPを書いた時の1点、フェッチャーの細かな時刻）。
 - `python3 emu/gb/tests/gambatte.py sigma FOLDER/gambatte/sound`：gambatteのDMG向けの試験を15フレームずつ動かし、名前で判定する。最後のフレームに音が聞こえるか（`testrom.fs --audio`：出力に送られているチャンネルのデジタルの値が0より大きい）、または左上のタイルの16進の数。数字の形は画面から覚える（gambatteのソースからは取らない）。139本全部が通る（ほかの3本はDMGの答えがない）。
 - `python3 emu/gb/tests/compare_gb.py sigma [programs] [seed] [frames]`：でたらめなプログラムを作り、この機械と`emu/gb/tests/gb_model.py`で動かす。モデルはこれと別に書いた素直なもので、1 T状態ずつ計算する。フレームごとに、VRAM・OAM・FFのページから読んだ値を全部、画面、状態、フィルターの前の音の標本を比べ（モデルのAPU`emu/gb/tests/apu_model.py`はT状態ごとに足す）、最後にメモリーを比べる。種1-5で20フレームのプログラムを40本ずつ、4000フレームが全部同じ。

@@ -2,7 +2,7 @@
 
 The Game Boy of 1989 (DMG): memory, timer, serial port, joypad, OAM DMA, interrupts, the PPU and the APU (sound), around the SM83 CPU of [`emu/sm83`](../sm83/README.md). It is written in Forth only, for [FORTH/Sigma](https://github.com/fukuyori/ForthSigma). [Japanese](README.ja.md)
 
-Stages 2 and 3 of [the plan](../../PLAN.md). The mappers other than MBC1 come in stage 4; the window, keys and the sound device of play in stage 5.
+Stages 2 to 4 of [the plan](../../PLAN.md). The window, keys and the sound device of play come in stage 5.
 
 ## Use
 
@@ -22,11 +22,12 @@ PIXELS 160 * 80 + C@ .         \ the shade (0 white .. 3 black) of pixel 80 of l
 | `emu/gb/gb.fs` | The machine: memory, timer, serial, joypad, OAM DMA, the I/O registers, the loop, the state after the boot ROM |
 | `emu/gb/apu.fs` | The APU: the four channels, the frame sequencer, the power of NR52, wave RAM, the samples and the high-pass filter |
 | `emu/gb/ppu.fs` | The PPU: modes, LY and LYC, the STAT line, the OAM scan, the length of mode 3, VRAM and OAM locks, the picture |
-| `emu/gb/cartridge.fs` | `LOAD-GAME`: a `.gb` file without a mapper or with MBC1 (stage 4 adds the rest) |
+| `emu/gb/cartridge.fs` | The cartridges: no mapper, MBC1 (and the MBC1M multicart), MBC2, MBC3 with its clock (and MBC30), MBC5; `LOAD-GAME` and `game.sav` |
 
 | Word | What it does |
 |---|---|
-| `LOAD-GAME ( c-addr u -- )` | Reads a `.gb` file and chooses its mapper from the header |
+| `LOAD-GAME ( c-addr u -- )` | Reads a `.gb` file, a `.gbc` file that runs on a DMG, or a `.zip` with one of them, and its `game.sav`; chooses the mapper from the header. After an error the game before stays |
+| `SAVE-STORE` `SAVE-LAST` | Write `game.sav` when the RAM has changed; at the end also for the clock |
 | `GB-POWER-ON` | The state that the DMG boot ROM leaves at PC $0100 (below) |
 | `FRAME` | Runs to the start of the next V-blank, or 70224 T-states when the LCD is off. It stops between instructions |
 | `RUN-TO ( cycle -- )` | Runs until `CYCLES` reaches the cycle |
@@ -108,6 +109,18 @@ The APU follows Pan Docs (Audio, Audio Registers, Audio details) and the gbdev w
 - Wave RAM while the wave channel runs: only at the T-state it reads, and then the byte it reads; else reads give $FF and writes are lost. A trigger 2 T-states before it reads rewrites the start of wave RAM (DMG).
 - Output: a DAC turns digital d into 15 - 2d (0 when off), NR51 sends each channel left and right, NR50 multiplies by its volume + 1. Sample n of 48,000 a second is the mean over the T-states of its time, times 64 (at most 30720): no aliasing from fast tones. Then the high-pass filter of Pan Docs with the DMG's factor (0.999958 a T-state, 0.996337 a sample); without a DAC on it gives 0.
 
+## Cartridges
+
+`$0147` chooses the mapper ("Memory Bank Controllers" of Pan Docs): `$00 $08 $09` none, `$01-$03` MBC1, `$05 $06` MBC2, `$0F-$13` MBC3, `$19-$1E` MBC5; `$0149` the RAM (MBC2 has 512 half-bytes of its own).
+
+- MBC1: 5 + 2 bits of ROM bank, the 0 -> 1 rule on the lower 5 bits, the mode that sends the upper 2 bits to bank 0 and to the RAM. A 1 MiB ROM with the Nintendo logo in banks $10, $20 and $30 is a multicart (MBC1M): the upper bits go to ROM bits 4-5 and bit 4 of the lower register is left out of the bank.
+- MBC2: the bank and the RAM enable share 0000-3FFF, told apart by address bit 8; the RAM repeats over A000-BFFF and reads its upper half-byte as 1s.
+- MBC3: 7 bits of ROM bank (8 with a ROM over 2 MiB: MBC30), RAM banks or the clock's registers (8-C: seconds, minutes, hours, day low, day high with halt and carry) at A000; writing 0 then 1 to 6000-7FFF latches the clock for reading.
+- The clock counts the machine's T-states (4,194,304 a second), so it keeps time with the game, also when the game runs faster in the tests; the time between saving and loading is added from the real clock (the plan's decision 13). Its registers keep their bits (seconds and minutes 6, hours 5, day high bits 0, 6 and 7); a counter set past its range counts on to the top of its bits and wraps to 0 without a carry; writing the seconds starts the second again; halt stops it; passing day 511 sets the carry, which stays until written.
+- MBC5: 9 bits of ROM bank (0 allowed), 4 of RAM bank, RAM on only with $0A.
+
+Files: `.gb`, `.gbc` when `$0143` is not `$C0` (it runs as on a DMG), or a `.zip` with exactly one of them (case ignored, macOS's `._` files left out); at most 8 MiB; nothing is unpacked to the disk. A game with a battery (`$0147` `$03 $06 $09 $0F $10 $13 $1B $1E`) keeps its RAM in `game.sav` beside the game: the RAM's bytes, then for MBC3 with a clock 48 bytes in the common format (seconds, minutes, hours, day low, day high, the same latched, 4 bytes each, then the time of saving in seconds since 1970, 8 bytes; little-endian). A save of another size is not used and the game is not loaded; it is written through `game.sav.new`, so the old file is whole until the new one is on the disk.
+
 ## After the boot ROM
 
 `GB-POWER-ON`: the registers of `POWER-ON` of the CPU, IF $01, IE 0, LCDC $91, STAT 0 (reads $85), BGP $FC, OBP0 and OBP1 $FF, SCY SCX WY WX LYC 0, the sound registers as the boot ROM leaves them (channel 1 still running the boot sound, period $7C1, at position 2 with its next step at cycle 24, volume 0; the frame sequencer's next step 1; wave RAM as on one DMG of the gbdev wiki), DMA $FF, SYS $ABCC (DIV $AB), and the PPU at dot 400 of line 153 (LY 0, mode 1). The phase of SYS and of the PPU comes from mooneye's `boot_div` and `boot_hwio` and the PPU tests.
@@ -129,8 +142,9 @@ The documents do not say these; each is set by tests that pass on a DMG:
 From the repository root (the test ROMs are those of [c-sp/game-boy-test-roms](https://github.com/c-sp/game-boy-test-roms) v7.0, not in this repository):
 
 - `python3 emu/gb/tests/suite.py sigma FOLDER [blargg mooneye acid mealybug]`: runs the ROMs that apply to a DMG with `emu/gb/tests/testrom.fs`, and compares pictures with `emu/gb/tests/screens.py`.
-  - Pass: Blargg `cpu_instrs`, `instr_timing`, `mem_timing`, `mem_timing-2`, `halt_bug`, `dmg_sound` (all 12); dmg-acid2; mooneye: 65 of the 66 DMG tests of `acceptance` (timer, interrupts, HALT, EI and DI, the timing of the instructions, OAM DMA, PPU, serial, the boot state, the bits of the registers; all but `oam_dma/sources-GS`), and in `emulator-only` the 12 of MBC1 but the multicart, and MBC2 `bits_unused`.
-  - Not yet: mooneye MBC2, MBC5, the MBC1 multicart and `oam_dma/sources-GS` (MBC5 with RAM) (stage 4). Blargg `oam_bug`: the OAM bug is not made (decided in the plan).
+  - Pass: Blargg `cpu_instrs`, `instr_timing`, `mem_timing`, `mem_timing-2`, `halt_bug`, `dmg_sound` (all 12); dmg-acid2; mooneye: all 66 DMG tests of `acceptance` (timer, interrupts, HALT, EI and DI, the timing of the instructions, OAM DMA, PPU, serial, the boot state, the bits of the registers), and in `emulator-only` all of MBC1 (13, with the multicart), MBC2 (7) and MBC5 (8). 106 of 130 in all.
+  - The `mbc` group: `mbc3-tester` (all 256 banks of a 4 MiB MBC30 ROM) and the three tests of `rtc3test` (basic, range, sub-second writes; chosen with keys by `testrom.fs --press FRAME:KEYS`).
+  - Not passing: Blargg `oam_bug`: the OAM bug is not made (decided in the plan).
   - Mealybug Tearoom (recorded only): 1 of 24 pictures is the same (`m2_win_en_toggle`); the rest differ in a few columns where registers change in mode 3 (the BGP glitch pixel, the fetcher's exact times).
 - `python3 emu/gb/tests/gambatte.py sigma FOLDER/gambatte/sound`: gambatte's tests for the DMG, 15 frames each, judged by their names: sound heard or not in the last frame (`testrom.fs --audio`: a channel sent to an output with a digital output above 0), or the hex number in the top-left tiles (the glyphs are learnt from the screens, not taken from gambatte's source). 139 of 139 pass (3 more give no DMG result).
 - `python3 emu/gb/tests/compare_gb.py sigma [programs] [seed] [frames]`: makes programs at random and runs them in the machine and in `emu/gb/tests/gb_model.py`, a plain model written apart from it that works one T-state at a time. After every frame it compares every value read from VRAM, OAM and page FF, the picture, the state and the samples before the filter (the model's APU, `emu/gb/tests/apu_model.py`, adds up each T-state); at the end the memory. Seeds 1-5, 40 programs of 20 frames each: 4000 frames, all the same.
