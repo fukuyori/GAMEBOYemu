@@ -14,7 +14,8 @@ VARIABLE MODE VARIABLE LY VARIABLE LYC-FLAG VARIABLE STAT-LINE
 VARIABLE FIRST-LINE \ the line after the LCD is turned on: no OAM scan, mode 0 instead of 2
 VARIABLE WIN-Y     \ WY was equal to LY on a line of this frame
 VARIABLE WLY       \ the line of the window
-VARIABLE WIN-LINE  \ the window is on this line
+VARIABLE WIN-LINE  \ the window is drawn on this line
+VARIABLE WIN-TIME  \ the window makes mode 3 longer on this line: also with LCDC bit 0 off, not with WX 166
 VARIABLE M3        \ the length of mode 3 on this line
 VARIABLE FRAME-DONE \ set at the start of V-blank
 VARIABLE BLANK-FRAME     \ the first frame after the LCD is turned on is not shown
@@ -66,17 +67,18 @@ DEFER OAM-TO ( cycle -- ) ' DROP IS OAM-TO \ the machine brings OAM up to this c
  SORT-OBJS ;
 \ ---- The length of mode 3: 172 dots, SCX mod 8 more, 6 for the window, and for each object 6 plus the wait for the
 \ background tile that holds its leftmost pixel (5 minus its place in that tile, once a tile); X 0 to 7 count as
-\ the tile before the screen, so the first object at X 0 costs 11.
+\ the tile before the screen, so the first object at X 0 costs 11 (whatever SCX is: wilbertpol's
+\ intr_2_mode0_timing_sprites_scx*).
 : WIN-X ( -- x ) WX @ 7 - ; \ the first pixel of the window on the screen
 : OBJ-PENALTY ( x last-tile -- n tile ) \ x is OAM X, 1-167; tiles of the window count from 4096
  SWAP 8 - { last sx }
- WIN-LINE @ sx WIN-X < 0= AND IF sx WIN-X - DUP 3 RSHIFT 4096 + SWAP 7 AND
- ELSE sx 8 + SCX @ 7 AND + DUP 3 RSHIFT SWAP 7 AND THEN { tile k }
+ WIN-TIME @ sx WIN-X < 0= AND IF sx WIN-X - DUP 3 RSHIFT 4096 + SWAP 7 AND
+ ELSE sx -8 = IF 0 0 ELSE sx 8 + SCX @ 7 AND + DUP 3 RSHIFT SWAP 7 AND THEN THEN { tile k }
  tile last = IF 6 ELSE 5 k - 0 MAX 6 + THEN tile ;
 VARIABLE LAST-TILE
 : MODE3-LENGTH ( -- n )
  -1 LAST-TILE ! 172 SCX @ 7 AND +
- WIN-LINE @ IF 6 + WX @ 0= SCX @ 7 AND 0<> AND IF 1- THEN THEN
+ WIN-TIME @ IF 6 + WX @ 0= SCX @ 7 AND 0<> AND IF 1+ THEN THEN
  LCDC @ 2 AND 0= IF EXIT THEN
  OBJ# @ 0 ?DO I CELLS OBJS + @ OBJ-X DUP 168 < IF
   LAST-TILE @ OBJ-PENALTY LAST-TILE ! +
@@ -240,8 +242,11 @@ DEFER DRAW-LINE ( -- ) ' LINE-DRAW IS DRAW-LINE \ (a hook for the tests)
   LINE @ 144 = IF 1 MODE ! TRUE FRAME-DONE ! FALSE WIN-Y ! 0 WLY ! FALSE BLANK-FRAME ! THEN
   LINE @ 153 = IF 4 ELSE 452 THEN
  THEN NEXT-DOT ! LYC-CHECK STAT-CHECK ;
+: M3-READ-END ( -- dot ) \ reads see mode 0 from this dot: 3 dots before the end of mode 3, 1 on the first line
+ 77 M3 @ + FIRST-LINE @ IF 2 + THEN ;
 : MODE3-START ( -- )
  OAM-SCAN WIN-Y @ LCDC @ 33 AND 33 = AND WX @ 167 < AND WIN-LINE !
+ WIN-Y @ LCDC @ 32 AND 0<> AND WX @ 166 < AND WIN-TIME !
  FALSE LATE-M2 ! FALSE QUIET-M0 ! 3 MODE ! MODE3-LENGTH DUP M3 ! 80 + FIRST-LINE @ 0= IF 2 - THEN NEXT-DOT !
  STAT-CHECK FIRST-LINE @ IF LOG-START THEN LINE-T @ 78 + M3 @ + LOG-UNTIL ! ;
 : HBLANK-START ( -- )

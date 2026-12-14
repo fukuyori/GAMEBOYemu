@@ -141,7 +141,7 @@ VARIABLE OLD-SRC VARIABLE OLD-START \ the DMA that runs until a restarted one st
 
 \ ---- The registers
 : READ-MODE ( cycle -- mode ) \ the mode that a read sees: mode 3 ends 3 dots earlier for reads than for the STAT line
- MODE @ 3 = IF LINE-T @ - 77 M3 @ + < IF 3 ELSE 0 THEN ELSE DROP MODE @ THEN ;
+ MODE @ 3 = IF LINE-T @ - M3-READ-END < IF 3 ELSE 0 THEN ELSE DROP MODE @ THEN ;
 : STAT@ ( cycle -- byte ) $80 STAT-EN @ OR LYC-FLAG @ 4 AND OR LCD-ON? IF SWAP READ-MODE OR ELSE NIP THEN ;
 : STAT-WRITE ( byte -- ) \ on the DMG, a write is first a write of $FF for an M-cycle
  LCD-ON? STAT-LINE @ 0= AND IF STAT-EN @ $78 STAT-EN ! STAT-COND IF 2 REQUEST TRUE STAT-LINE ! THEN STAT-EN ! THEN
@@ -178,7 +178,7 @@ VARIABLE OLD-SRC VARIABLE OLD-START \ the DMA that runs until a restarted one st
 \ The PPU holds VRAM in mode 3 and OAM in modes 2 and 3; for reads, VRAM from dot 76 and OAM from dot 452 of the line
 \ before, but writes to OAM still pass from dot 76 to 80.
 : OAM-READ-LOCKED? ( cycle -- flag ) READ-MODE DUP 2 = SWAP 3 = OR OAM-EARLY @ OR LCD-ON? AND ;
-: OAM-WRITE-LOCKED? ( -- flag ) LCD-ON? MODE @ 2 = LATE-M2 @ 0= AND MODE @ 3 = OR AND ;
+: OAM-WRITE-LOCKED? ( cycle -- flag ) READ-MODE 3 = MODE @ 2 = LATE-M2 @ 0= AND OR LCD-ON? AND ; \ mode 3 ends as for reads
 : VRAM-READ-LOCKED? ( cycle -- flag ) READ-MODE 3 = LATE-M2 @ OR LCD-ON? AND ;
 : VRAM-WRITE-LOCKED? ( -- flag ) LCD-ON? MODE @ 3 = AND ;
 : IO@ ( address -- byte )
@@ -196,7 +196,7 @@ VARIABLE OLD-SRC VARIABLE OLD-START \ the DMA that runs until a restarted one st
  DUP $8000 $A000 WITHIN 0= OVER $FE00 < AND IF
   DUP 8 RSHIFT CELLS WRITE-PAGES + @ ?DUP IF + C! ELSE DMA-ON @ IF SAVED! ELSE CART-WRITE THEN THEN STOP-UPDATE EXIT THEN
  DUP $FE00 < IF VRAM-WRITE-LOCKED? IF 2DROP ELSE RAM + C! THEN EXIT THEN
- DUP $FF00 < IF OAM-WRITE-LOCKED? OVER $FEA0 < 0= OR IF 2DROP ELSE RAM + C! THEN EXIT THEN
+ DUP $FF00 < IF t OAM-WRITE-LOCKED? OVER $FEA0 < 0= OR IF 2DROP ELSE RAM + C! THEN EXIT THEN
  DUP $FF80 $FFFF WITHIN IF RAM + C! EXIT THEN
  t REG! NEXT-EVENT RUN-LIMIT @ MIN RUN-LIMIT! ; \ a write may bring an event nearer
 
@@ -235,6 +235,7 @@ VARIABLE BOOT-DOT 396 BOOT-DOT !     \ the dot of line 153 at the start (LY read
  APU-POWER-ON
  $FF DMA-REG ! FALSE DMA-ON ! 1 R.IF ! 0 R.IE ! 0 EVENT-T !
  $91 LCDC ! 0 STAT-EN ! 0 SCY ! 0 SCX ! 0 LYC ! $FC BGP ! $FF OBP0 ! $FF OBP1 ! 0 WY ! 0 WX !
+ LCD-OFF FALSE WIN-LINE ! FALSE WIN-TIME ! FALSE OAM-HIDDEN ! 0 OBJ# ! \ the PPU's flags and write log, also for F5
  0 BOOT-DOT @ - LINE-T ! 153 LINE ! 452 NEXT-DOT ! 0 LY ! 1 MODE ! LYC-CHECK FALSE STAT-LINE ! STAT-CHECK
  FALSE FIRST-LINE ! FALSE WIN-Y ! 0 WLY ! FALSE BLANK-FRAME ! FALSE FRAME-DONE ! PIXELS WIDTH HEIGHT * ERASE
  MAP-MEMORY BOOT-VRAM STOP-UPDATE ;

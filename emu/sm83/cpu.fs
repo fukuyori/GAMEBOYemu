@@ -127,8 +127,10 @@ CREATE VECTORS 0 , 64 , 72 , 0 , 80 , 0 , 0 , 0 , 88 , 0 , 0 , 0 , 0 , 0 , 0 , 0
  R.SP @ 1- 65535 AND DUP R.SP ! R.PC @ 255 AND SWAP WR
  R> R.PC ! IDLE ;
 \ HALT: with IME 0 and an interrupt waiting, the CPU does not halt, and reads the next byte twice. Right after
-\ EI it does not halt either: the interrupt is taken, and it returns to the HALT.
+\ EI it does not halt either: the interrupt is taken, and it returns to the HALT. With IME 0 the CPU decides in the
+\ M-cycle after the opcode: a request up to its first T-state counts (AGE's halt-m0-interrupt).
 : HALT-OP ( -- )
+ IME @ 0= IF CYCLES @ INT-SYNC THEN
  IME @ 0= PENDING 0<> AND IF EI-STATE @ 2 = IF R.PC @ 1- 65535 AND R.PC ! ELSE 1 HALT-BUG ! THEN
  ELSE 1 HALTED ! THEN STOP-UPDATE ;
 : LOCK ( -- ) 1 LOCKED ! 1 HALTED ! STOP-UPDATE ;

@@ -25,9 +25,10 @@ mapper and no RAM. Everything else is worked out one T-state at a time, as the f
   (80 on the first line after LCD on, whose mode 0 before mode 3 does not count). Line 153: LY reads 0, LY=LYC
   compares 153 until dot 4 and 0 from dot 6; from 452 mode 0 (not for the STAT line) and OAM held. A halted CPU
   sees IF as it was 2 T-states before. At PC $0100 the PPU is at dot 396 of line 153; the frame in which the LCD
-  is turned on is white. Reads see mode 3 end at 77 + length. A line is drawn at the end of mode 3; when LCDC,
-  SCY, SCX, the palettes, WY or WX were written from dot 76 to 78 + length, through the fetcher and the FIFOs dot
-  by dot (draw_exact). The boot ROM's logo is in VRAM at the start.
+  is turned on is white. Reads and OAM writes see mode 3 end at 77 + length (79 on the first line after LCD
+  on). HALT with IME 0 sees a request up to the end of its opcode's M-cycle. A line is drawn at the end of mode 3;
+  when LCDC, SCY, SCX, the palettes, WY or WX were written from dot 76 to 78 + length, through the fetcher and the
+  FIFOs dot by dot (draw_exact). The boot ROM's logo is in VRAM at the start.
 """
 
 from apu_model import Apu
@@ -59,7 +60,7 @@ class Machine:
         self.lcdc, self.stat_en, self.scy, self.scx, self.lyc = 0x91, 0, 0, 0, 0
         self.bgp, self.obp0, self.obp1, self.wy, self.wx = 0xFC, 0xFF, 0xFF, 0, 0
         self.line = 153; self.line_t = -396; self.mode = 1; self.ly = 0; self.lyc_flag = True; self.stat_line = False
-        self.first_line = False; self.win_y = False; self.wly = 0; self.win_line = False
+        self.first_line = False; self.win_y = False; self.wly = 0; self.win_line = False; self.win_time = False
         self.oam_irq = False; self.oam_early = False; self.late_m2 = False; self.quiet_m0 = False; self.m0_early = False
         self.blank_frame = False
         self.m3 = 0; self.objs = []; self.bg = 0
@@ -205,6 +206,7 @@ class Machine:
                 if len(self.objs) < 10 and 0 <= y - self.mem[0xFE00 + 4 * i] < h: self.objs.append(i)
             self.objs.sort(key=lambda i: (self.mem[0xFE01 + 4 * i], i))
         self.win_line = self.win_y and (self.lcdc & 33) == 33 and self.wx < 167
+        self.win_time = self.win_y and self.lcdc & 32 and self.wx < 166      # for the length: not LCDC bit 0, not WX 166
         self.late_m2 = False; self.quiet_m0 = False; self.mode = 3; self.m3 = self.mode3_length(); self.stat_check()
         if self.first_line: self.log_start()
         self.log_until = self.line_t + 78 + self.m3
@@ -219,15 +221,16 @@ class Machine:
 
     def mode3_length(self):
         last = -1; n = 172 + (self.scx & 7); wx = self.wx - 7
-        if self.win_line:
+        if self.win_time:
             n += 6
-            if self.wx == 0 and self.scx & 7: n -= 1
+            if self.wx == 0 and self.scx & 7: n += 1
         if not self.lcdc & 2: return n
         for i in self.objs:
             x = self.mem[0xFE01 + 4 * i]
             if x >= 168: continue
             sx = x - 8
-            if self.win_line and sx >= wx: tile = ((sx - wx) >> 3) + 4096; k = (sx - wx) & 7
+            if self.win_time and sx >= wx: tile = ((sx - wx) >> 3) + 4096; k = (sx - wx) & 7
+            elif x == 0: tile = 0; k = 0                                  # X 0: 11, whatever SCX is
             else: v = x + (self.scx & 7); tile = v >> 3; k = v & 7
             pen = 6 if tile == last else max(0, 5 - k) + 6
             last = tile; n += pen
@@ -365,7 +368,7 @@ class Machine:
         return ntrig
 
     def read_mode(self, t):
-        if self.mode == 3 and t - self.line_t >= 77 + self.m3: return 0
+        if self.mode == 3 and t - self.line_t >= 77 + self.m3 + (2 if self.first_line else 0): return 0
         return self.mode
 
     # ---------------------------------------------------------------- memory
@@ -420,7 +423,7 @@ class Machine:
         elif a < 0xE000: self.mem[a] = v
         elif a < 0xFE00: self.mem[a - 0x2000] = v
         elif a < 0xFF00:
-            if a < 0xFEA0 and not (on and (self.mode == 2 and not self.late_m2 or self.mode == 3)): self.mem[a] = v
+            if a < 0xFEA0 and not (on and (self.mode == 2 and not self.late_m2 or self.read_mode(t) == 3)): self.mem[a] = v
         elif 0xFF80 <= a < 0xFFFF: self.mem[a] = v
         else: self.reg_write(a, v, t)
 
@@ -592,6 +595,7 @@ class Machine:
         if op == 0x37: self.f = (self.f & 128) | 16; return
         if op == 0x3F: self.f = (self.f & 128) | (self.f & 16 ^ 16); return
         if op == 0x76:
+            if not self.ime: self.catch_up(self.t)          # IME 0: a request up to the next M-cycle counts
             if not self.ime and self.ie & self.if_ & 31:
                 if self.ei == 2: self.pc = (self.pc - 1) & 0xFFFF
                 else: self.halt_bug = True
