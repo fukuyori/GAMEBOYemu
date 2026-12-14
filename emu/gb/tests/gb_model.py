@@ -20,10 +20,14 @@ mapper and no RAM. Everything else is worked out one T-state at a time, as the f
   turned on: mode 0), at 76 VRAM can no longer be read and OAM can be written, at 80 the OAM scan (no objects
   when DMA holds OAM then) and mode 3 for 172 + SCX%8 + window + objects dots, then mode 0 and the line is drawn;
   at 452 of lines 0-152 LY is the next line, LY=LYC is false and (before lines 1-143) OAM cannot be read;
-  line 144: V-blank, and dots 0-3 count as mode 2 for the STAT line; line 153: LY is 0 from dot 4.
-  Reads see mode 3 end 3 dots before the STAT line does. Pixel x leaves the PPU at dot 94 + x + SCX%8 + 6 when
-  in the window + the penalties of the objects at or left of it; a write to LCDC, SCY, SCX, the palettes, WY or
-  WX during mode 3 first draws the pixels that left before its dot.
+  at 454 LY=LYC is compared for the next line (before line 144 also mode 1 and interrupt 0). The STAT line's mode 2
+  source is dots 452-455 of the line before (dots 0-3 of line 0), not mode 2; mode 0 counts for it from 78 + length
+  (80 on the first line after LCD on, whose mode 0 before mode 3 does not count). Line 153: LY reads 0, LY=LYC
+  compares 153 until dot 4 and 0 from dot 6; from 452 mode 0 (not for the STAT line) and OAM held. A halted CPU
+  sees IF as it was 2 T-states before. At PC $0100 the PPU is at dot 396 of line 153; the frame in which the LCD
+  is turned on is white. Reads see mode 3 end at 77 + length. A line is drawn at the end of mode 3; when LCDC,
+  SCY, SCX, the palettes, WY or WX were written from dot 76 to 78 + length, through the fetcher and the FIFOs dot
+  by dot (draw_exact). The boot ROM's logo is in VRAM at the start.
 """
 
 from apu_model import Apu
@@ -54,12 +58,27 @@ class Machine:
         self.dma_reg = 0xFF; self.dma = None; self.old = None   # dma: src start hold old_src old_start; old: src start stop
         self.lcdc, self.stat_en, self.scy, self.scx, self.lyc = 0x91, 0, 0, 0, 0
         self.bgp, self.obp0, self.obp1, self.wy, self.wx = 0xFC, 0xFF, 0xFF, 0, 0
-        self.line = 153; self.line_t = -400; self.mode = 1; self.ly = 0; self.lyc_flag = True; self.stat_line = False
+        self.line = 153; self.line_t = -396; self.mode = 1; self.ly = 0; self.lyc_flag = True; self.stat_line = False
         self.first_line = False; self.win_y = False; self.wly = 0; self.win_line = False
-        self.oam144 = False; self.oam_early = False; self.late_m2 = False
-        self.m3 = 0; self.drawn = 0; self.objs = []; self.pens = []; self.bg = 0
-        self.frame_done = False
+        self.oam_irq = False; self.oam_early = False; self.late_m2 = False; self.quiet_m0 = False; self.m0_early = False
+        self.blank_frame = False
+        self.m3 = 0; self.objs = []; self.bg = 0
+        self.log = []; self.log_from = 0; self.log_until = 0; self.log_regs = None
+        self.frame_done = False; self.if_hist = [self.if_] * 4
         self.pixels = bytearray(160 * 144)
+        self.boot_vram()
+
+    def boot_vram(self):
+        """The logo of the header ($0104-$0133) as the boot ROM leaves it: each half-byte with its bits doubled in
+        the low plane of two rows, tiles 1-24 from $8010; the (R) mark as tile 25; map $9904-, $9924-, $9910."""
+        def doubled(n): return sum(3 << 2 * i for i in range(4) if n >> i & 1)
+        a = 0x8010
+        for i in range(48):
+            b = self.rom[0x104 + i]
+            self.mem[a] = self.mem[a + 2] = doubled(b >> 4); self.mem[a + 4] = self.mem[a + 6] = doubled(b & 15); a += 8
+        for i, b in enumerate((0x3C, 0x42, 0xB9, 0xA5, 0xB9, 0xA5, 0x42, 0x3C)): self.mem[a + 2 * i] = b
+        for i in range(12): self.mem[0x9904 + i] = i + 1; self.mem[0x9924 + i] = i + 13
+        self.mem[0x9910] = 0x19
 
     # ---------------------------------------------------------------- time
     def sys(self, t): return t - self.div_base
@@ -85,6 +104,7 @@ class Machine:
             self.dma_dot(d)
             if self.lcdc & 128: self.ppu_dot(d)
             self.apu.dot(d)
+            self.if_hist[d & 3] = self.if_
 
     # ---------------------------------------------------------------- DMA
     def dma_read(self, a):
@@ -135,8 +155,8 @@ class Machine:
     # ---------------------------------------------------------------- PPU
     def stat_cond(self):
         if not self.lcdc & 128: return bool(self.stat_en & 64 and self.lyc_flag)
-        c = self.stat_en & {0: 8, 1: 16, 2: 32}.get(self.mode, 0)
-        return bool(c or (self.stat_en & 64 and self.lyc_flag) or (self.stat_en & 32 and self.oam144))
+        c = self.stat_en & {0: 0 if self.quiet_m0 else 8, 1: 16, 3: 8 if self.m0_early else 0}.get(self.mode, 0)
+        return bool(c or (self.stat_en & 64 and self.lyc_flag) or (self.stat_en & 32 and self.oam_irq))
 
     def stat_check(self):
         c = self.stat_cond()
@@ -146,12 +166,12 @@ class Machine:
     def lyc_check(self): self.lyc_flag = self.ly == self.lyc
 
     def line_start(self):
-        self.oam_early = False; self.ly = self.line
+        self.oam_early = False; self.ly = self.line; self.oam_irq = self.line == 0 and not self.first_line
         if self.line < 144:
             if self.line == self.wy: self.win_y = True
-            self.mode = 0 if self.first_line else 2; self.drawn = 0
+            self.mode = 0 if self.first_line else 2
         elif self.line == 144:
-            self.mode = 1; self.if_ |= 1; self.frame_done = True; self.win_y = False; self.wly = 0; self.oam144 = True
+            self.mode = 1; self.frame_done = True; self.win_y = False; self.wly = 0; self.blank_frame = False
         self.lyc_check(); self.stat_check()
 
     def ppu_dot(self, d):
@@ -159,14 +179,22 @@ class Machine:
         if x == 456:
             self.line_t += 456; self.first_line = False; self.line = (self.line + 1) % 154; x = 0
         if x == 0: self.line_start()
-        elif x == 4 and self.line in (144, 153):
-            if self.line == 153: self.ly = 0; self.lyc_check()
-            self.oam144 = False; self.stat_check()
-        elif x == 76 and self.line < 144 and not self.first_line: self.late_m2 = True
+        elif x == 4 and self.line == 0 and self.oam_irq: self.oam_irq = False; self.stat_check()
+        elif x == 4 and self.line == 153: self.ly = 0; self.lyc_flag = False; self.stat_check()
+        elif x == 6 and self.line == 153: self.lyc_check(); self.stat_check()
+        elif x == 76 and self.line < 144 and not self.first_line: self.late_m2 = True; self.log_start()
         elif x == 80 and self.line < 144: self.mode3_start(d)
+        elif self.mode == 3 and x == 78 + self.m3 and not self.first_line: self.m0_early = True; self.stat_check()
         elif self.mode == 3 and x == 80 + self.m3: self.hblank_start()
+        elif x == 452 and self.line == 153:
+            self.mode = 0; self.quiet_m0 = True; self.oam_early = True; self.stat_check()
         elif x == 452 and self.line < 153:
-            self.ly = self.line + 1; self.lyc_flag = False; self.oam_early = self.line < 143; self.stat_check()
+            self.ly = self.line + 1; self.lyc_flag = False; self.oam_early = self.line < 143; self.oam_irq = self.line < 144
+            self.stat_check()
+        elif x == 454 and self.line < 153:   # LY=LYC for the next line, and the V-blank interrupt
+            self.lyc_check()
+            if self.line == 143: self.mode = 1; self.if_ |= 1
+            self.stat_check()
 
     def mode3_start(self, d):
         self.objs = []
@@ -177,10 +205,20 @@ class Machine:
                 if len(self.objs) < 10 and 0 <= y - self.mem[0xFE00 + 4 * i] < h: self.objs.append(i)
             self.objs.sort(key=lambda i: (self.mem[0xFE01 + 4 * i], i))
         self.win_line = self.win_y and (self.lcdc & 33) == 33 and self.wx < 167
-        self.late_m2 = False; self.mode = 3; self.m3 = self.mode3_length(); self.stat_check()
+        self.late_m2 = False; self.quiet_m0 = False; self.mode = 3; self.m3 = self.mode3_length(); self.stat_check()
+        if self.first_line: self.log_start()
+        self.log_until = self.line_t + 78 + self.m3
+
+    def log_start(self):     # dot 76: the fetcher starts
+        self.log = []; self.log_from = self.line_t + 76; self.log_until = NEVER
+
+    def log_write(self, k, v, t):
+        if self.log_from <= t <= self.log_until and self.lcdc & 128 and len(self.log) < 64:
+            if not self.log: self.log_regs = [self.lcdc, self.scy, self.scx, self.bgp, self.obp0, self.obp1, self.wy, self.wx]
+            self.log.append((t - self.line_t, k, v))
 
     def mode3_length(self):
-        self.pens = []; last = -1; n = 172 + (self.scx & 7); wx = self.wx - 7
+        last = -1; n = 172 + (self.scx & 7); wx = self.wx - 7
         if self.win_line:
             n += 6
             if self.wx == 0 and self.scx & 7: n -= 1
@@ -192,13 +230,8 @@ class Machine:
             if self.win_line and sx >= wx: tile = ((sx - wx) >> 3) + 4096; k = (sx - wx) & 7
             else: v = x + (self.scx & 7); tile = v >> 3; k = v & 7
             pen = 6 if tile == last else max(0, 5 - k) + 6
-            last = tile; self.pens.append((sx, pen)); n += pen
+            last = tile; n += pen
         return n
-
-    def pixel_dot(self, x):
-        d = x + 94 + (self.scx & 7)
-        if self.win_line and x >= self.wx - 7: d += 6
-        return d + sum(p for sx, p in self.pens if x >= sx)
 
     def tile_row(self, tile, row, signed):
         a = (0x9000 + (tile - 256 if tile & 128 else tile) * 16) if signed else 0x8000 + tile * 16
@@ -230,6 +263,7 @@ class Machine:
         return self.colour(lo, hi, 7 - col)
 
     def draw_pixel(self, x):
+        if self.blank_frame: self.pixels[self.line * 160 + x] = 0; return   # the first frame after LCD on: white
         c = self.bg_colour(x); shade = self.bgp >> 2 * c & 3
         if self.lcdc & 2:
             for i in self.objs:
@@ -240,16 +274,95 @@ class Machine:
                     break
         self.pixels[self.line * 160 + x] = shade
 
-    def draw_to(self, dot):
-        while self.drawn < 160 and self.pixel_dot(self.drawn) < dot: self.draw_pixel(self.drawn); self.drawn += 1
-
     def hblank_start(self):
-        while self.drawn < 160: self.draw_pixel(self.drawn); self.drawn += 1
-        if self.win_line: self.wly += 1
-        self.mode = 0; self.stat_check()
+        if self.log and not self.blank_frame: self.wly += self.draw_exact()
+        else:
+            for x in range(160): self.draw_pixel(x)
+            if self.win_line: self.wly += 1
+        self.mode = 0; self.m0_early = False; self.stat_check()
 
-    def catch_up_draw(self, t):
-        if self.mode == 3: self.draw_to(t - self.line_t)
+    def draw_exact(self):
+        """The line through the fetcher and the FIFOs, dot by dot, with the writes of the log; returns the windows
+        started. Dots of the line: the fetcher starts at 76, SCX%8 is taken at 82, pixel x leaves at 90 + x + SCX%8
+        without objects or window."""
+        log = self.log; regs = self.log_regs; ly = self.line; mem = self.mem
+        def at(k, q):
+            v = regs[k]
+            for w in log:
+                if w[1] == k and w[0] <= q: v = w[2]
+            return v
+        def tile_row(tile, row, signed): return self.tile_row(tile, row, signed)
+        pending = list(self.objs)
+        n = regs[2] & 7; px = -8 - n
+        fifo = []; ofifo = []; s = 0; fx = 0; inwin = False; first = True
+        ob = 0; obj = None; olo = ohi = 0; tile = lo = hi = 0
+        trig = None; held = False; w5 = False; wrow = self.wly; ntrig = 0
+        for dot in range(76, 500):
+            r = [at(k, dot) for k in range(8)]; lcdc = r[0]
+            if dot == 82: n = r[2] & 7; px = -8 - n
+            x = px
+            if x >= 160: break
+            match = x == at(7, dot - 1) - 7
+            w5 = w5 or lcdc & 32
+            if not inwin and self.win_y and lcdc & 33 == 33 and (match or held) and x >= -7 and ob == 0 and not first:
+                inwin = True; fifo = []; s = -1 if x == -7 and n else 0; fx = 0; trig = x      # the window starts
+                if ntrig: wrow += 1
+                ntrig += 1
+            elif match and x != trig and not fifo and ob == 0 and not first and self.win_y and w5 and lcdc & 1:
+                fifo = [0]                             # WX met at the start of a tile without the window: a pixel
+            held = match
+            if s <= 5:                                 # the fetcher: 1 tile, 3 low, 5 high
+                if s == 1 and inwin and not lcdc & 32: inwin = False     # the window ends at the start of a tile
+                if s == 1:
+                    if inwin:
+                        base = 0x9C00 if lcdc & 64 else 0x9800
+                        tile = mem[base + ((wrow & 255) >> 3) * 32 + (fx & 31)]
+                    else:
+                        base = 0x9C00 if lcdc & 8 else 0x9800
+                        tile = mem[base + (((ly + r[1]) & 255) >> 3) * 32 + (((r[2] - n + 1 + 8 * fx) >> 3) & 31)]
+                row = (wrow & 7) if inwin else ((ly + r[1]) & 7)
+                if s == 3: lo = tile_row(tile, row, not lcdc & 16)[0]
+                if s == 5: hi = tile_row(tile, row, not lcdc & 16)[1]
+                step = s; s += 1
+            else:                                      # 6 on: a push when the FIFO is empty
+                step = s
+                if not fifo and ob == 0:
+                    if first: fifo = [0] * 8; first = False
+                    else: fifo = [(hi >> b & 1) << 1 | (lo >> b & 1) for b in range(7, -1, -1)]; fx += 1
+                    s = 1; step = 0
+            en = at(0, dot + 1) & 2
+            if ob:                                     # an object fetch: 6 dots, the pixels wait
+                ob += 1; o = 0xFE00 + 4 * obj
+                h = 16 if lcdc & 4 else 8; rw = ly + 16 - mem[o]
+                if mem[o + 3] & 64: rw = h - 1 - rw
+                t_ = mem[o + 2] & (254 if h == 16 else 255)
+                if ob == 5: olo = tile_row(t_, rw & h - 1, False)[0]
+                if ob == 7:
+                    ohi = tile_row(t_, rw & h - 1, False)[1]
+                    attr = mem[o + 3]; bits = range(8) if attr & 32 else range(7, -1, -1)
+                    new = [((ohi >> b & 1) << 1 | (olo >> b & 1), attr) for b in bits]
+                    for i in range(8):
+                        if i >= len(ofifo): ofifo.append(new[i])
+                        elif ofifo[i][0] == 0: ofifo[i] = new[i]
+                    ob = 0; obj = None
+                else: continue
+            while pending and mem[0xFE01 + 4 * pending[0]] - 8 <= x and not en: pending.pop(0)
+            if pending and mem[0xFE01 + 4 * pending[0]] - 8 <= x:
+                if step >= 5 and fifo: obj = pending.pop(0); ob = 1
+                continue
+            if fifo:                                   # a pixel leaves
+                c = fifo.pop(0); oc = ofifo.pop(0) if ofifo else (0, 0)
+                if x >= 0:
+                    x0 = 1 if x == 0 else 0
+                    pal = at(3, dot + 1) | (0 if x == 0 else at(3, dot))
+                    lc = at(0, dot + x0)
+                    if not lc & 1: c = 0
+                    sh = pal >> 2 * c & 3
+                    if oc[0] and lc & 2 and not (oc[1] & 128 and c):
+                        sh = at(5 if oc[1] & 16 else 4, dot + 1) >> 2 * oc[0] & 3
+                    self.pixels[ly * 160 + x] = sh
+                px += 1
+        return ntrig
 
     def read_mode(self, t):
         if self.mode == 3 and t - self.line_t >= 77 + self.m3: return 0
@@ -293,7 +406,7 @@ class Machine:
         if a == 0xFF41:
             v = 0x80 | self.stat_en | (4 if self.lyc_flag else 0)
             return v | self.read_mode(t) if self.lcdc & 128 else v
-        regs = {0xFF40: self.lcdc, 0xFF42: self.scy, 0xFF43: self.scx, 0xFF44: self.ly, 0xFF45: self.lyc,
+        regs = {0xFF40: self.lcdc, 0xFF42: self.scy, 0xFF43: self.scx, 0xFF44: 0 if self.line == 153 and self.lcdc & 128 else self.ly, 0xFF45: self.lyc,
                 0xFF46: self.dma_reg, 0xFF47: self.bgp, 0xFF48: self.obp0, 0xFF49: self.obp1, 0xFF4A: self.wy,
                 0xFF4B: self.wx, 0xFFFF: self.ie}
         return regs.get(a, 0xFF)
@@ -334,23 +447,27 @@ class Machine:
             self.sig = new
         elif a == 0xFF0F: self.if_ = v & 31
         elif a == 0xFF40:
-            self.catch_up_draw(t); start = v & 128 and not self.lcdc & 128
+            self.log_write(0, v, t); start = v & 128 and not self.lcdc & 128
             if start:
-                self.line_t = t; self.line = 0; self.first_line = True; self.win_y = False; self.wly = 0
-                self.mode = 0; self.ly = 0; self.lyc_check()
+                self.line_t = t; self.line = 0; self.first_line = True; self.win_y = False; self.wly = 0; self.blank_frame = True
+                self.mode = 0; self.ly = 0; self.lyc_check(); self.quiet_m0 = True
             if not v & 128 and self.lcdc & 128:
-                self.late_m2 = False; self.oam144 = False; self.oam_early = False; self.mode = 0; self.ly = 0; self.line = 0
+                self.log = []; self.log_until = 0
+                self.late_m2 = False; self.oam_irq = False; self.m0_early = False; self.oam_early = False; self.mode = 0; self.ly = 0; self.line = 0
             self.lcdc = v; self.stat_check()
             if start: self.line_start()
         elif a == 0xFF41:
-            if self.lcdc & 128 and (self.mode != 3 or self.lyc_flag) and not self.stat_line: self.if_ |= 2; self.stat_line = True
+            if self.lcdc & 128 and not self.stat_line:
+                en = self.stat_en; self.stat_en = 0x78
+                if self.stat_cond(): self.if_ |= 2; self.stat_line = True
+                self.stat_en = en
             self.stat_en = v & 0x78; self.stat_check()
         elif a == 0xFF45:
             self.lyc = v
             if self.lcdc & 128: self.lyc_check(); self.stat_check()
         elif a == 0xFF46: self.dma_write(v, t)
         elif a in (0xFF42, 0xFF43, 0xFF47, 0xFF48, 0xFF49, 0xFF4A, 0xFF4B):
-            self.catch_up_draw(t)
+            self.log_write({0xFF42: 1, 0xFF43: 2, 0xFF47: 3, 0xFF48: 4, 0xFF49: 5, 0xFF4A: 6, 0xFF4B: 7}[a], v, t)
             setattr(self, {0xFF42: 'scy', 0xFF43: 'scx', 0xFF47: 'bgp', 0xFF48: 'obp0', 0xFF49: 'obp1', 0xFF4A: 'wy',
                            0xFF4B: 'wx'}[a], v)
         elif a == 0xFFFF: self.ie = v
@@ -534,7 +651,8 @@ class Machine:
     def step(self):
         """An instruction, an interrupt, an M-cycle of HALT, or the end of HALT."""
         self.catch_up(self.t)
-        pending = self.ie & self.if_ & 31
+        if self.halted: pending = self.ie & self.if_hist[(self.t - 2) & 3] & 31   # IF 2 T-states before
+        else: pending = self.ie & self.if_ & 31
         if pending and self.ime: self.interrupt(); return
         if pending and self.halted: self.halted = False; return
         if self.halted: self.t += 4; return

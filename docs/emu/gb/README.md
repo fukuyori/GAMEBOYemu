@@ -107,23 +107,35 @@ A line is 456 dots and a frame 154 lines (70224 T-states). The PPU works from bo
 
 | Dot | Lines 0-143 |
 |---|---|
-| 0 | mode 2 (mode 0 on the first line after the LCD is turned on: it has no OAM scan); LY=LYC is compared |
+| 0 | mode 2 (mode 0 on the first line after the LCD is turned on: it has no OAM scan) |
 | 76 | VRAM can no longer be read; OAM can be written again until 80 |
 | 80 | the OAM scan (the first 10 objects on the line), mode 3 |
+| 78 + length | the STAT line sees mode 0 (not on the first line after the LCD is turned on: there at 80 + length) |
 | 80 + length | mode 0; the line is drawn |
-| 452 | LY shows the next line, LY=LYC is false until it starts; OAM can no longer be read (before lines 1-143) |
+| 452 | LY shows the next line, LY=LYC is false; OAM can no longer be read (before lines 1-143); the mode 2 source of the STAT line rises until dot 456 (before lines 1-144) |
+| 454 | LY=LYC is compared for the next line; before line 144: mode 1 and interrupt 0 |
 
-Line 144 starts V-blank (mode 1, interrupt 0); its dots 0-3 also count as mode 2 for the STAT line (mooneye's `vblank_stat_intr`). On line 153 LY reads 0 from dot 4.
+V-blank starts at dot 454 of line 143 (reads see mode 1 from line 144). Line 153: LY reads 0 from dot 0, but LY=LYC compares 153 until dot 4, is false at dots 4-5 and compares 0 from dot 6; from dot 452 reads see mode 0 (not a source of the STAT line) and OAM is held. Line 0 has the mode 2 source at its dots 0-3. Line 0 after the LCD is turned on: its mode 0 before mode 3 is not a source of the STAT line either.
 
 The length of mode 3 is 172 dots, + SCX mod 8, + 6 when the window is on the line (− 1 when WX is 0 and SCX mod 8 is not), + for each object 6, and the wait for the background tile that holds its leftmost pixel: 5 minus its place in that tile, once a tile (objects at X 0-7 are in the tile before the screen, so the first one at X 0 costs 11).
 
-A read sees mode 3 end 3 dots before the STAT line does (mooneye's `intr_2_mode0_timing_sprites` and `hblank_ly_scx_timing` together need this). The PPU holds VRAM for writes in mode 3, for reads also from dot 76; OAM for writes in modes 2 and 3 but not from dot 76 to 80, for reads also from dot 452 of the line before.
+A read sees mode 3 end at dot 77 + length, the STAT line at 78 + length (80 + length on the first line after the LCD is turned on). The PPU holds VRAM for writes in mode 3, for reads also from dot 76; OAM for writes in modes 2 and 3 but not from dot 76 to 80, for reads also from dot 452 of the line before.
 
-The STAT line is the OR of the sources that STAT enables (mode 0, 1, 2, LY=LYC); an interrupt is requested on each rising edge. A write to STAT on the DMG is first a write of $FF for an M-cycle: when the line was low it requests an interrupt, except in mode 3 without LY=LYC. While the LCD is off, LY=LYC keeps its value (a write to LYC does not change it) and the modes do not count; turning the LCD on compares again.
+The STAT line is the OR of the sources that STAT enables (mode 0, mode 1, the mode 2 source, LY=LYC); an interrupt is requested on each rising edge. The mode 2 source is not mode 2 itself but the 4 dots before it (452-455 of the line before; dots 0-3 of line 0). A write to STAT on the DMG is first a write of $FF for an M-cycle: when the line was low and is high with all sources enabled, it requests an interrupt (so not in the middle of mode 2).
 
-Turning the LCD on starts line 0 at that T-state, without OAM scan. Turning it off makes LY 0 and the mode 0.
+A halted CPU sees a request 2 T-states later than a running one: a request in the last 2 T-states before an M-cycle (`LATE-BITS`, `LATE-AT` of cpu.fs, set by `RAISE`) ends HALT an M-cycle later (gbmicrotest's `int_*_halt` against `int_*_nops`). While the LCD is off, LY=LYC keeps its value (a write to LYC does not change it) and the modes do not count; turning the LCD on compares again.
 
-Pictures: the PPU draws a line at the end of its mode 3. Pixel x leaves the PPU at dot 94 + x + SCX mod 8, + 6 when it is in the window, + the penalties of the objects at or left of it; a write to LCDC, SCY, SCX, BGP, OBP0, OBP1, WY or WX during mode 3 first draws the pixels that left before it. Objects are chosen at the OAM scan; their bytes, the tiles and the registers are read when the pixels are drawn.
+Turning the LCD on starts line 0 at that T-state, without OAM scan; that frame is drawn white (little-things-gb's `firstwhite`). Turning it off makes LY 0 and the mode 0.
+
+Pictures: the PPU draws a line at the end of its mode 3. Objects are chosen at the OAM scan. When none of LCDC, SCY, SCX, BGP, OBP0, OBP1, WY and WX was written while the line was made (dots 76 to 78 + length), it is drawn at once from the registers as they are. Otherwise `DRAW-EXACT` makes it again dot by dot, as the fetcher and the two FIFOs do, with the registers as each write left them:
+
+- The fetcher starts at dot 76; its first tile is thrown away (8 pixels of colour 0 at dot 82). SCX mod 8 is taken at dot 82, and that many pixels more are thrown away, so pixel x leaves at dot 90 + x + SCX mod 8 without objects or window.
+- The fetcher's steps: dot 1 of a tile reads the tile number (the map and the column from LCDC 3, SCY and SCX: (SCX − SCX mod 8 as taken + 1 + 8 × tiles fetched) / 8), dot 3 the low byte, dot 5 the high byte (the row from SCY, the tile data from LCDC 4, each at its own dot), and from dot 6 the 8 pixels go into the background FIFO when it is empty.
+- An object waits until its X − 8 is the next pixel; its fetch starts when the fetcher is at dot 5 or later of a tile and the FIFO is not empty, and takes 6 dots (the low byte at the 4th, the high byte at the 6th, with the object size of then); its pixels go into the object FIFO where it is transparent. LCDC 1 is seen a dot early for starting fetches; a fetch once started is not given up.
+- The window starts when the next pixel is WX − 7 (WX as it was a dot before, or a dot before that) and WY was met, LCDC 0 and 5 are on, no object is being fetched: the FIFO is emptied and the fetcher starts again with the window's tiles (one dot more when WX is 0 and SCX mod 8 is not). It ends at the start of a tile when LCDC 5 is off; started again on the same line, it takes the next row of the window. WX met at the start of a tile without starting the window puts one pixel of colour 0 in.
+- A pixel's shade: BGP as one dot later, ORed with BGP of its dot (the pixel at a write of BGP shows the old and the new value together); OBP0 and OBP1 as one dot later; LCDC 0 and 1 of its dot. Pixel 0 sees all of them one dot later.
+
+These times were found from the expected pictures of the Mealybug Tearoom tests (with their sources) and of AGE's `m3-bg-*`, and checked against the drawing at once on lines without writes. The drawing dot by dot takes 1.5 to 3 times as long as at once (the 7 dots after each tile with nothing in them go at once); games use it for a few lines in a thousand (see Speed).
 
 ## Sound
 
@@ -150,17 +162,18 @@ Files: `.gb`, `.gbc` when `$0143` is not `$C0` (it runs as on a DMG), or a `.zip
 
 ## After the boot ROM
 
-`GB-POWER-ON`: the registers of `POWER-ON` of the CPU, IF $01, IE 0, LCDC $91, STAT 0 (reads $85), BGP $FC, OBP0 and OBP1 $FF, SCY SCX WY WX LYC 0, the sound registers as the boot ROM leaves them (channel 1 still running the boot sound, period $7C1, at position 2 with its next step at cycle 24, volume 0; the frame sequencer's next step 1; wave RAM as on one DMG of the gbdev wiki), DMA $FF, SYS $ABCC (DIV $AB), and the PPU at dot 400 of line 153 (LY 0, mode 1). The phase of SYS and of the PPU comes from mooneye's `boot_div` and `boot_hwio` and the PPU tests.
+`GB-POWER-ON`: the registers of `POWER-ON` of the CPU, IF $01, IE 0, LCDC $91, STAT 0 (reads $85), BGP $FC, OBP0 and OBP1 $FF, SCY SCX WY WX LYC 0, the sound registers as the boot ROM leaves them (channel 1 still running the boot sound, period $7C1, at position 2 with its next step at cycle 24, volume 0; the frame sequencer's next step 1; wave RAM as on one DMG of the gbdev wiki), DMA $FF, SYS $ABCC (DIV $AB), and the PPU at dot 396 of line 153 (LY 0, mode 1). VRAM holds the logo of the cartridge's header as the boot ROM leaves it (the 48 bytes at $0104, each half-byte with its bits doubled, in tiles 1-24 from $8010, the ® mark as tile 25, on the map at $9904-$990F, $9924-$992F and $9910); the Mealybug tests use the ® tile. The phase of SYS comes from mooneye's `boot_div` and `boot_hwio`, that of the PPU from gbmicrotest's `poweron_*`.
 
 ## Decided here
 
 The documents do not say these; each is set by tests that pass on a DMG:
 
 - The PPU's line timing: LY changes at dot 452, the VRAM read lock at 76, the OAM write gap at 76-80, reads seeing mode 3 end 3 dots early: from mooneye's `lcdon_timing`, `lcdon_write_timing`, `intr_2_*`, `hblank_ly_scx_timing`.
-- Interrupts out of HALT take 5 M-cycles, as without HALT (mooneye's HALT tests and `intr_1_2_timing` on the whole machine).
+- The times of the STAT and V-blank requests (gbmicrotest's `*_int_*`, `*_if_*`, `stat_write_glitch_*`, `line_153_*`, `lcdon_to_*`): the mode 2 source at 452-455, mode 0 at 78 + length, LY=LYC and V-blank at 454 (2 dots before line start: only a halted CPU can tell), LY=LYC on line 153.
+- Interrupts out of HALT take 5 M-cycles, as without HALT, but a halted CPU sees requests 2 T-states later (gbmicrotest's `int_*_halt`, `oam_int_halt_*`, `vblank*_int_halt_*`).
 - The interrupt is chosen, and its bit of IF cleared, at the M-cycle in which the high byte of PC is pushed.
-- Pixel x leaves at dot 94 + x: set to the mealybug tests, which are only recorded.
-- SYS starts at $ABCC and the PPU at dot 400 of line 153.
+- The fetcher's times in mode 3 (above): from the Mealybug Tearoom and AGE `m3-bg-*` pictures.
+- SYS starts at $ABCC and the PPU at dot 396 of line 153.
 - Sound, from Blargg's `dmg_sound` and gambatte's sound tests: the wave channel's first read 6 T-states after the period from a trigger, the corruption of wave RAM by a trigger 2 T-states before a read; a pulse channel's first step 8 T-states after its period from a trigger, its output bit taken at each step (so a change of duty shows at the next step; 0 after power on); a write to NRx2 while the channel runs changes the volume as Pan Docs' "zombie mode" says and the envelope's pace and direction at once; when the APU is turned on while DIV bit 4 is 1 (4 T-states after the write) the first tick does nothing and does not clock length; a trigger counts a tick of the next 4 T-states as before it; NR52 still shows channel 1 on in the cycle when the sweep turns it off; the boot state above.
 - During OAM DMA the CPU on the bus of the source reads the byte that DMA moves; a byte for the DMA that a restart stops comes from the old source.
 
@@ -178,16 +191,18 @@ The same two games on the three machines, before and after the sound took many s
 
 All keep up with a real machine on all three.
 
+Lines drawn dot by dot (registers written in mode 3, see PPU) in 1500 frames of each of the 11 games: from 1 (Boxxle, Prince of Persia) to 1462 (Marble Madness) of about 210,000; R-Type 1051. R-Type stays at 5.3-5.6 ms a frame. A Mealybug test that writes on every line (`m3_lcdc_obj_size_change`) takes 10.2-10.4 ms a frame (8.6 without).
+
 ## Tests
 
 From the repository root (the test ROMs are those of [c-sp/game-boy-test-roms](https://github.com/c-sp/game-boy-test-roms) v7.0, not in this repository):
 
 - `python3 emu/gb/tests/suite.py sigma FOLDER [blargg mooneye acid mealybug]`: runs the ROMs that apply to a DMG with `emu/gb/tests/testrom.fs`, and compares pictures with `emu/gb/tests/screens.py`.
-  - Pass: Blargg `cpu_instrs`, `instr_timing`, `mem_timing`, `mem_timing-2`, `halt_bug`, `dmg_sound` (all 12); dmg-acid2; mooneye: all 66 DMG tests of `acceptance` (timer, interrupts, HALT, EI and DI, the timing of the instructions, OAM DMA, PPU, serial, the boot state, the bits of the registers), and in `emulator-only` all of MBC1 (13, with the multicart), MBC2 (7) and MBC5 (8). 106 of 130 in all.
+  - Pass: Blargg `cpu_instrs`, `instr_timing`, `mem_timing`, `mem_timing-2`, `halt_bug`, `dmg_sound` (all 12); dmg-acid2; mooneye: all 66 DMG tests of `acceptance` (timer, interrupts, HALT, EI and DI, the timing of the instructions, OAM DMA, PPU, serial, the boot state, the bits of the registers), and in `emulator-only` all of MBC1 (13, with the multicart), MBC2 (7) and MBC5 (8); all 24 of Mealybug Tearoom. 129 of 130 in all.
   - The `mbc` group: `mbc3-tester` (all 256 banks of a 4 MiB MBC30 ROM) and the three tests of `rtc3test` (basic, range, sub-second writes; chosen with keys by `testrom.fs --press FRAME:KEYS`).
   - Not passing: Blargg `oam_bug`: the OAM bug is not made (decided in the plan).
-  - Mealybug Tearoom (recorded only): 1 of 24 pictures is the same (`m2_win_en_toggle`); the rest differ in a few columns where registers change in mode 3 (the BGP glitch pixel, the fetcher's exact times).
-- `python3 emu/gb/tests/more.py sigma FOLDER [GROUP...]` (recorded only): the other DMG tests of the collection, 12 s. 460 of 609 pass: SameSuite (the 3 for the DMG), scribbltests and turtle-tests all; gbmicrotest 374 of 482, wilbertpol 71 of 95, AGE 2 of 14. Nearly all that fail are times of the STAT interrupts (mode 0 against SCX, mode 2, LYC on lines 0, 144 and 153), the state just after the boot ROM, and writes to registers in mode 3. Also not passing: `firstwhite` (the first frame after LCD on is not kept white), strikethrough (an OAM DMA glitch), bully (expects random RAM at power on; a real DMG fails it too).
+  - Mealybug Tearoom: all 24 pictures are the same as `*_dmg_blob.png`.
+- `python3 emu/gb/tests/more.py sigma FOLDER [GROUP...]` (recorded only): the other DMG tests of the collection, 16 s. 592 of 609 pass: SameSuite (the 3 for the DMG), scribbltests, turtle-tests and little-things-gb all; gbmicrotest 480 of 482, wilbertpol 91 of 95, AGE 7 of 14 (with `m3-bg-bgp`, `m3-bg-lcdc` and `m3-bg-scx`). Not passing: gbmicrotest `halt_op_dupe_delay` and `stat_write_glitch_l154_d` (it expects IF $E0 although the V-blank of the frame before set bit 0 and, unlike `_c`, it does not clear IF), wilbertpol `intr_2_mode0_timing_sprites_scx1-4_nops` (the length of mode 3 with objects and SCX), AGE's other DMG-C tests, strikethrough (an OAM DMA glitch), bully (expects random RAM at power on; a real DMG fails it too).
 - `python3 emu/gb/tests/gambatte.py sigma FOLDER/gambatte/sound`: gambatte's tests for the DMG, 15 frames each, judged by their names: sound heard or not in the last frame (`testrom.fs --audio`: a channel sent to an output with a digital output above 0), or the hex number in the top-left tiles (the glyphs are learnt from the screens, not taken from gambatte's source). 139 of 139 pass (3 more give no DMG result).
 - `python3 emu/gb/tests/compare_gb.py sigma [programs] [seed] [frames]`: makes programs at random and runs them in the machine and in `emu/gb/tests/gb_model.py`, a plain model written apart from it that works one T-state at a time. After every frame it compares every value read from VRAM, OAM and page FF, the picture, the state and the samples before the filter (the model's APU, `emu/gb/tests/apu_model.py`, adds up each T-state); at the end the memory. Seeds 1-5, 40 programs of 20 frames each: 4000 frames, all the same.
 - `sigma emu/gb/tests/run-play.fs`: the player with a scripted clock, keyboard, window, gamepads and sound device: the keys and the gamepad, `.gb` `.gbc` `.zip` and `game.sav`, the speed set by the sound or by the clock, a slow computer, a sound device that starts late or not at all, pause and power on again, the end; 128 checks.

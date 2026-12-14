@@ -108,6 +108,10 @@ DEFER STOP-HOOK ( -- ) \ the machine's part of STOP
 DEFER INT-SYNC ( cycle -- ) \ the machine brings its requests up to this cycle, before the CPU chooses the interrupt
 ' DROP IS INT-SYNC
 TEXT: PENDING ( -- bits ) R.IE @ R.IF @ AND 31 AND
+\ A halted CPU sees a request 2 T-states later than a running one: the bits LATE-BITS, requested at or after 2 T-states
+\ before the M-cycle that starts at LATE-AT, do not end HALT in that M-cycle (the machine sets them).
+VARIABLE LATE-BITS VARIABLE LATE-AT
+: HALT-PENDING ( -- bits ) PENDING LATE-AT @ CYCLES @ = IF LATE-BITS @ INVERT AND THEN ;
 : STOP-UPDATE ( -- )
  EI-STATE @ HALT-BUG @ OR HALTED @ OR IF 0 ELSE IME @ IF PENDING IF 0 ELSE RUN-LIMIT @ THEN ELSE RUN-LIMIT @ THEN THEN
  STOP-AT ! ;
@@ -251,7 +255,7 @@ MAKE-CB
  RUN-LIMIT @ CYCLES @ - 3 + 4 / 1 MAX 4 * +T ;
 : BOUNDARY ( -- ) \ CYCLES has reached STOP-AT, and not yet RUN-LIMIT
  STOP-UPDATE LOCKED @ IF HALT-STEPS EXIT THEN
- PENDING IF
+ HALTED @ IF HALT-PENDING ELSE PENDING THEN IF
   IME @ IF TAKE-INT STOP-UPDATE EXIT THEN
   HALTED @ IF 0 HALTED ! STOP-UPDATE EXIT THEN \ the request ends HALT, without an interrupt
  THEN
@@ -269,5 +273,6 @@ MAKE-CB
  WHILE BOUNDARY REPEAT ;
 : POWER-ON ( -- ) \ the registers that the DMG boot ROM leaves, at $0100
  0 CYCLES ! $01B0 AF! $0013 R.BC ! $00D8 R.DE ! $014D R.HL ! $FFFE R.SP ! $0100 R.PC !
- 0 IME ! 0 EI-STATE ! 0 HALTED ! 0 HALT-BUG ! 0 LOCKED ! 0 R.IE ! 0 R.IF ! 0 RUN-LIMIT ! STOP-UPDATE ;
+ 0 IME ! 0 EI-STATE ! 0 HALTED ! 0 HALT-BUG ! 0 LOCKED ! 0 R.IE ! 0 R.IF ! 0 RUN-LIMIT ! 0 LATE-BITS ! -1 LATE-AT !
+ STOP-UPDATE ;
 POWER-ON
