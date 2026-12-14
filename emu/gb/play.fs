@@ -176,7 +176,8 @@ VARIABLE SAVE-ERROR \ of the last try while the game ran, or 0; the try at the e
  COLOR-ONLY OF ." the game needs a Game Boy Color" ENDOF
  BAD-SETTING OF ." invalid option or setting; use --help" ENDOF
  DUP -1024 -511 WITHIN IF ." cannot read or write a file, " THEN DUP ." error " . ENDCASE ;
-: USAGE ( -- ) ." Usage: sigma emu/gb/play.fs [--gray] FILE   (.gb, .gbc that runs on a DMG, or a ZIP with one)" CR
+CREATE USAGE-NAME 63 ALLOT S" sigma emu/gb/play.fs" USAGE-NAME PLACE \ the command, for the usage
+: USAGE ( -- ) ." Usage: " USAGE-NAME COUNT TYPE ."  [--gray] FILE   (.gb, .gbc that runs on a DMG, or a ZIP with one)" CR
  ." --gray: grays instead of the greens of the DMG's screen." CR
  ." Arrows, X = A, Z = B, Enter = start, right Shift = select, and the first gamepad." CR
  ." F2 = pause, F5 = power on again, Esc = quit. A game with a battery keeps its RAM in a .sav beside it." CR ;

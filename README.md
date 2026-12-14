@@ -8,6 +8,13 @@ To play a game (`.gb`, a `.gbc` that runs on a DMG, or a `.zip` with one), from 
 sigma emu/gb/play.fs game.gb
 ```
 
+To make a stand-alone executable with SAVESYS (`dist/gameboy`, or `dist/gameboy.exe` on Windows; it runs without the source files, on the same operating system and CPU as the sigma that made it):
+
+```
+sigma scripts/build-exe.fs [FILE]
+dist/gameboy game.gb
+```
+
 Keys, the gamepad, the tests and the speed: [docs/emu/gb](docs/emu/gb/README.md). The SM83 CPU: [docs/emu/sm83](docs/emu/sm83/README.md).
 
 No games and no boot ROM are included: the emulator starts in the state the boot ROM leaves. MIT License.

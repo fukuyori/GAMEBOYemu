@@ -8,6 +8,13 @@
 sigma emu/gb/play.fs game.gb
 ```
 
+SAVESYS で単独の実行ファイルを作るには（`dist/gameboy`、Windows では `dist/gameboy.exe`。ソースのファイルなしで動く。作った sigma と同じ OS と CPU で動く）：
+
+```
+sigma scripts/build-exe.fs [FILE]
+dist/gameboy game.gb
+```
+
 キー、ゲームパッド、試験、速さは [docs/emu/gb](docs/emu/gb/README.ja.md)、CPU の SM83 は [docs/emu/sm83](docs/emu/sm83/README.ja.md)。
 
 ゲームとブート ROM は入っていません。ブート ROM が終わった時の状態から始めます。MIT ライセンス。
